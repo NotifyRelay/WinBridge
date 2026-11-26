@@ -147,3 +147,18 @@ pub extern "system" fn Java_wtf_magma_audio_SMTCLoader_listNotifications(
         Err(_) => std::ptr::null_mut(),
     }
 }
+/// 取共享目标激活内容。
+///
+/// @return 换行分隔的路径串；非共享激活或读取失败时为空串
+#[no_mangle]
+pub extern "system" fn Java_wtf_magma_audio_SMTCLoader_takeShareTarget(
+    env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    crate::logging::init();
+    let content = crate::share::take_share().unwrap_or_default();
+    match env.new_string(&content) {
+        Ok(js) => js.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}

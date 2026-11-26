@@ -26,10 +26,25 @@ windows = { version = "0.58", features = [
     "Foundation_Collections",
     # 通知的 AppInfo（AppUserModelId / DisplayInfo）位于 ApplicationModel
     "ApplicationModel",
+    # 共享目标的 StorageItems / Text / WebLink / Bitmap 读取
+    "ApplicationModel_DataTransfer",
+    "ApplicationModel_DataTransfer_ShareTarget",
+    # AppLifecycle 绑定引用 AppRestartFailureReason
+    "ApplicationModel_Core",
+    # 共享目标激活参数 ShareTargetActivatedEventArgs
+    "ApplicationModel_Activation",
+    "Storage",
 ] }
 # 系统声音采集：cpal 在 Windows 上对渲染设备打开输入流即自动置
 # AUDCLNT_STREAMFLAGS_LOOPBACK，等价于 WASAPI 回环采集。
 cpal = "0.18"
+
+# 生成的 AppLifecycle 绑定引用 windows-core
+windows-core = "0.58"
+
+[build-dependencies]
+# 依据 Windows App SDK 元数据生成 AppLifecycle 绑定
+windows-bindgen = "0.58"
 
 [profile.release]
 opt-level = 3
