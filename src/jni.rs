@@ -147,18 +147,24 @@ pub extern "system" fn Java_wtf_magma_audio_SMTCLoader_listNotifications(
         Err(_) => std::ptr::null_mut(),
     }
 }
-/// 取共享目标激活内容。
+/// 安装日志回调：Rust 侧的 `log` 记录经该回调交给平台。
 ///
-/// @return 换行分隔的路径串；非共享激活或读取失败时为空串
+/// 回调签名为 `(level, message)`，message 指向以 NUL 结尾的 UTF-8 串，
+/// 仅在调用期间有效。传 null 表示停止转发。
 #[no_mangle]
-pub extern "system" fn Java_wtf_magma_audio_SMTCLoader_takeShareTarget(
-    env: JNIEnv,
+pub extern "system" fn Java_wtf_magma_audio_SMTCLoader_installLogCallback(
+    _env: JNIEnv,
     _class: JClass,
-) -> jstring {
+    callback: jni::objects::JObject,
+) -> jint {
     crate::logging::init();
-    let content = crate::share::take_share().unwrap_or_default();
-    match env.new_string(&content) {
-        Ok(js) => js.into_raw(),
-        Err(_) => std::ptr::null_mut(),
+    if callback.is_null() {
+        crate::logging::set_callback(None);
+        return 0;
+    }
+    // JNI 侧回调需经 JVM attach，交由 sink 模块转发
+    match crate::log_sink::install(_env, callback) {
+        Ok(()) => 0,
+        Err(_) => -1,
     }
 }
