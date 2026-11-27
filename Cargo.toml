@@ -1,11 +1,13 @@
 [package]
-name = "smtc_jni"
+name = "winbridge"
 version = "0.1.0"
 edition = "2021"
+description = "Windows 原生能力：系统媒体会话、本机通知、系统声音采集与共享目标入口"
+license = "MIT"
 
 [lib]
-name = "smtc_jni"
-# rlib 供共享入口可执行程序复用激活读取
+name = "winbridge"
+# rlib 供共享目标入口可执行程序复用激活读取
 crate-type = ["cdylib", "rlib"]
 
 # 共享目标入口：MSIX 清单声明为应用 Executable，读取激活后拉起主程序
@@ -14,9 +16,10 @@ name = "notifyrelay-share-entry"
 path = "src/bin/share-entry.rs"
 
 [dependencies]
-jni = "0.21"
-# 封面以 base64 字符串跨 JNI 传递，避免手工管理字节数组生命周期
-base64 = "0.22"
+# UniFFI：Kotlin 绑定由 gobley-uniffi-bindgen 0.3.7 生成，其内置 uniffi_bindgen 为 0.29.4。
+# 元数据格式按精确版本校验，此处必须锁定同一版本，否则 bindgen 静默只产出公共骨架。
+uniffi = "=0.29.4"
+thiserror = "2"
 # 日志门面：统一经本库 logger 过滤，抑制依赖库输出
 log = "0.4"
 

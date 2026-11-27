@@ -1,19 +1,19 @@
 //! 库日志桥。
 //!
 //! 与 `notify-relay-core` 的 `log_bridge` 同构：全局 logger 只能安装一次，
-//! 本模块持有唯一安装点，日志经 `LogCb` 交给平台（KMP 侧的 `Logger`）。
+//! 本模块持有唯一安装点，日志经平台实现交给宿主日志。
 //!
 //! 转发全部记录而不按 target 过滤：`log::set_logger` 进程内只成功一次，
 //! 本库与 core 谁先安装取决于启动顺序，过滤会让另一方的日志整体丢失。
-//! 平台未安装回调时日志不落盘；`eprintln` 在 MSIX 启动的进程里没有控制台。
+//! 平台未注册回调时日志不落盘；`eprintln` 在 MSIX 启动的进程里没有控制台。
 
-use std::ffi::CString;
-use std::os::raw::c_char;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Once;
 
-/// 日志回调签名：`(level, message)`，message 为以 NUL 结尾的 UTF-8 串。
-pub type LogCb = extern "C" fn(i32, *const c_char);
+use crate::api::LogSink;
+
+/// 日志回调签名：`(level, message)`；`message` 为以 NUL 结尾的 UTF-8 串。
+pub type LogCb = extern "C" fn(i32, *const std::os::raw::c_char);
 
 static LOG_CB: AtomicUsize = AtomicUsize::new(0);
 static INIT: Once = Once::new();
@@ -31,7 +31,7 @@ impl log::Log for Bridge {
             return;
         }
         let cb: LogCb = unsafe { std::mem::transmute(val) };
-        if let Ok(msg) = CString::new(record.args().to_string()) {
+        if let Ok(msg) = std::ffi::CString::new(record.args().to_string()) {
             cb(record.level() as i32, msg.as_ptr());
         }
     }
@@ -57,4 +57,28 @@ pub fn set_callback(cb: Option<LogCb>) {
         None => 0,
     };
     LOG_CB.store(val, Ordering::Release);
+}
+
+/// 平台日志接收者：由 `api::WinBridge::set_log_sink` 保存。
+static LOG_SINK: std::sync::OnceLock<Box<dyn LogSink>> = std::sync::OnceLock::new();
+
+/// 安装日志回调：把 `log` 记录交给平台侧的 [`LogSink`]。
+///
+/// 全局 logger 只能安装一次且已由 [`init`] 装好，此处只把桥的回调指针指向转发函数；
+/// 重复注册替换不了首个接收者，故以首次注册为准。
+pub fn install_sink(sink: Box<dyn LogSink>) {
+    let _ = LOG_SINK.set(sink);
+    set_callback(Some(forward));
+}
+
+extern "C" fn forward(level: i32, message: *const std::os::raw::c_char) {
+    let Some(sink) = LOG_SINK.get() else { return };
+    let text = if message.is_null() {
+        String::new()
+    } else {
+        unsafe { std::ffi::CStr::from_ptr(message) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    sink.on_log(level, text);
 }

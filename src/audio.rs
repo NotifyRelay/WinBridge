@@ -4,8 +4,8 @@
 //! `AUDCLNT_STREAMFLAGS_LOOPBACK`，因此无需手写 COM 即可采集系统正在播放的声音。
 //!
 //! **实时线程约束**：采集回调运行在系统音频线程上，必须在毫秒级返回。
-//! 因此回调内只做「格式转换 + 入环形缓冲」——不分配堆内存、不取阻塞锁、不调 JNI；
-//! 实际交付（JNI → 宿主 → Opus 编码 → 发包）由独立交付线程完成。
+//! 因此回调内只做「格式转换 + 入环形缓冲」——不分配堆内存、不取阻塞锁、不回调平台；
+//! 实际交付（回调 → 宿主 → Opus 编码 → 发包）由独立交付线程完成。
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -16,11 +16,21 @@ use std::time::Duration;
 /// 环形缓冲容量（样本数）：48000Hz 立体声约 2 秒，用于吸收交付线程的调度抖动。
 const RING_CAPACITY: usize = 192_000;
 
-/// 单次交付的样本上限，避免一次 JNI 调用携带过多数据而拉高延迟。
+/// 单次交付的样本上限，避免一次跨语言调用携带过多数据而拉高延迟。
 const DELIVERY_CHUNK: usize = 4_800;
 
 /// 交付线程空转时的休眠间隔。
 const DELIVERY_IDLE_MS: u64 = 2;
+
+/// 采集数据的接收者。
+///
+/// `on_pcm` 在**独立交付线程**被调用（非音频实时线程），参数为 16 位小端交错 PCM，
+/// 因此可以实现耗时逻辑。
+#[uniffi::export(callback_interface)]
+pub trait PcmSink: Send + Sync {
+    /// 收到一帧 PCM。
+    fn on_pcm(&self, pcm: Vec<u8>);
+}
 
 #[cfg(target_os = "windows")]
 mod imp {
@@ -66,7 +76,7 @@ mod imp {
                 let mut scratch: Vec<i16> = Vec::new();
                 device
                     .build_input_stream(
-                        config.clone(),
+                        config,
                         move |data: &[f32], _| {
                             scratch.clear();
                             if scratch.capacity() < data.len() {
@@ -84,7 +94,7 @@ mod imp {
             }
             SampleFormat::I16 => device
                 .build_input_stream(
-                    config.clone(),
+                    config,
                     move |data: &[i16], _| callback(data),
                     |err| on_stream_error(&err),
                     None,
@@ -94,7 +104,7 @@ mod imp {
                 let mut scratch: Vec<i16> = Vec::new();
                 device
                     .build_input_stream(
-                        config.clone(),
+                        config,
                         move |data: &[u16], _| {
                             scratch.clear();
                             if scratch.capacity() < data.len() {
@@ -154,11 +164,6 @@ mod imp {
     {
         None
     }
-
-    /// 非 Windows 无采集流，保留同名入口以免上层分支差异。
-    pub fn on_stream_error(_err: &str) {
-        log::trace!("非 Windows 平台无采集流");
-    }
 }
 
 /// 采集会话：流需常驻，句柄由全局槽持有。
@@ -174,16 +179,12 @@ fn slot() -> &'static Mutex<Option<imp::Capture>> {
     CAPTURE.get_or_init(|| Mutex::new(None))
 }
 
-///
 /// 启动系统声音采集。
 ///
-/// `on_data` 在**独立交付线程**被调用（非音频实时线程），参数为 16 位小端交错 PCM，
-/// 因此可以安全地做 JNI 调用与编码等耗时工作。
+/// `sink` 在**独立交付线程**被调用，参数为 16 位小端交错 PCM，
+/// 因此可以安全地做编码等耗时工作。
 /// 返回 0 表示成功，负值表示失败；已在运行时返回 0（幂等）。
-pub fn start<F>(on_data: F) -> i32
-where
-    F: FnMut(&[i16]) + Send + 'static,
-{
+pub fn start(sink: Box<dyn PcmSink>) -> i32 {
     if RUNNING.load(Ordering::SeqCst) {
         return 0;
     }
@@ -219,13 +220,12 @@ where
     }
     RUNNING.store(true, Ordering::SeqCst);
 
-    // 交付线程：与实时线程解耦，承担 JNI 与编码开销
+    // 交付线程：与实时线程解耦，承担编码等开销
     let ring_dl = Arc::clone(&ring);
     thread::Builder::new()
         .name("audio-delivery".to_string())
         .spawn(move || {
             let mut staging: Vec<i16> = Vec::with_capacity(DELIVERY_CHUNK);
-            let mut mut_cb = on_data;
             let mut last_report = std::time::Instant::now();
             while RUNNING.load(Ordering::SeqCst) {
                 staging.clear();
@@ -237,7 +237,9 @@ where
                     thread::sleep(Duration::from_millis(DELIVERY_IDLE_MS));
                     continue;
                 }
-                mut_cb(&staging);
+                // 样本按小端 16 位转字节后交给平台：跨语言边界按值传递，无法复用同一缓冲
+                let bytes: Vec<u8> = staging.iter().flat_map(|s| s.to_le_bytes()).collect();
+                sink.on_pcm(bytes);
 
                 // 周期性上报丢弃量，便于判断缓冲是否长期不足
                 let dropped = DROPPED_SAMPLES.swap(0, Ordering::Relaxed);

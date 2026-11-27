@@ -7,7 +7,7 @@
 //! 采集为轮询式：WinRT 的 `NotificationChanged` 事件在非 UI 线程上不可靠，
 //! 轮询 `GetNotificationsAsync` 并按 id 差分更稳定（与 Windows 端做法一致）。
 
-/// 一条本机通知的采集结果（字段与 Windows `LocalNotificationListenerService` 对齐）。
+/// 一条本机通知的采集结果。
 #[derive(Clone, Debug)]
 pub struct Notification {
     /// 系统通知 id（u32 的十进制字符串）。
@@ -117,7 +117,7 @@ mod imp {
                     })
                     .ok()
                 })
-                .and_then(|reference| read_stream_bytes(reference))
+                .and_then(read_stream_bytes)
                 .unwrap_or_default();
 
             // 标题取绑定的第一个文本，其余文本按行拼接为内容
@@ -174,43 +174,9 @@ mod imp {
     pub fn list() -> Result<Vec<Notification>, String> {
         Err("非 Windows 平台不支持本机通知采集".to_string())
     }
-
 }
 
-///
 /// 读取当前全部本机通知。
-///
-/// 每条形如 `id\u{1}appName\u{1}appPackage\u{1}title\u{1}text\u{1}iconBase64`，多条以 `\u{2}` 分隔；
-/// 字段内含分隔符时以空格替代，保证可解析；无图标时最后一个字段为空串。
-pub fn list_encoded() -> Result<String, String> {
-    const FIELD_SEP: char = '\u{1}';
-    const RECORD_SEP: char = '\u{2}';
-    let items = imp::list()?;
-    use base64::Engine as _;
-    let sanitize = |s: &str| s.replace(FIELD_SEP, " ").replace(RECORD_SEP, " ");
-    let encoded = items
-        .iter()
-        .map(|n| {
-            format!(
-                "{}{}{}{}{}{}{}{}{}{}{}",
-                sanitize(&n.id),
-                FIELD_SEP,
-                sanitize(&n.app_name),
-                FIELD_SEP,
-                sanitize(&n.app_package),
-                FIELD_SEP,
-                sanitize(&n.title),
-                FIELD_SEP,
-                sanitize(&n.text),
-                FIELD_SEP,
-                if n.icon.is_empty() {
-                    String::new()
-                } else {
-                    base64::engine::general_purpose::STANDARD.encode(&n.icon)
-                }
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(&RECORD_SEP.to_string());
-    Ok(encoded)
+pub fn list() -> Result<Vec<Notification>, String> {
+    imp::list()
 }

@@ -20,7 +20,7 @@ const APP_EXE: &str = "NotifyRelay.exe";
 pub const SHARE_PATH_ARG: &str = "--share-path";
 
 fn main() {
-    let paths: Vec<String> = smtc_jni::share::take_shared_paths()
+    let paths: Vec<String> = winbridge::share::take_shared_paths()
         .split('\n')
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.starts_with('!'))
