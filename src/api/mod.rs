@@ -119,6 +119,35 @@ impl WinBridge {
             .collect())
     }
 
+    /// 发送一条本机 Toast 提示。
+    ///
+    /// 返回是否交给系统通知队列；未授权、非 Windows 或系统拒绝时不抛异常，返回 false。
+    pub fn show_notification(&self, title: String, text: String) -> bool {
+        crate::notifications::show(&title, &text)
+    }
+
+    /// 发送或更新一条带进度条的传输通知。
+    ///
+    /// `tag` 相同的通知覆盖前一条；`progress` 为 null 且 `indeterminate` 为 false 时不显示进度条。
+    pub fn show_transfer_notification(
+        &self,
+        tag: String,
+        title: String,
+        text: String,
+        progress: Option<f64>,
+        indeterminate: bool,
+        value_string: String,
+    ) -> bool {
+        crate::notifications::show_transfer(
+            &tag,
+            &title,
+            &text,
+            progress,
+            indeterminate,
+            &value_string,
+        )
+    }
+
     // ===== 系统声音采集 =====
 
     /// 启动系统声音采集。

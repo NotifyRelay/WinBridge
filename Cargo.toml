@@ -31,6 +31,8 @@ windows = { version = "0.58", features = [
     "Storage_Streams",
     # 本机通知采集；GetNotificationsAsync 返回 IVectorView，需 Collections 特性
     "UI_Notifications",
+    # 发送 Toast 时构造 ToastGeneric XML 文档
+    "Data_Xml_Dom",
     "UI_Notifications_Management",
     "Foundation_Collections",
     # 通知的 AppInfo（AppUserModelId / DisplayInfo）位于 ApplicationModel

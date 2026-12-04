@@ -1,11 +1,14 @@
-//! 本机通知采集（WinRT `UserNotificationListener`）。
+//! 本机通知采集（WinRT `UserNotificationListener`）与提示发送（Toast）。
 //!
-//! 需在应用清单声明 `User Notification Listener` 能力；实测非打包进程下
+//! 采集需在应用清单声明 `User Notification Listener` 能力；实测非打包进程下
 //! `RequestAccessAsync` 亦可返回 `Allowed`（用户在系统设置中允许后），
 //! 故不依赖稀疏 MSIX 即可工作。
 //!
 //! 采集为轮询式：WinRT 的 `NotificationChanged` 事件在非 UI 线程上不可靠，
 //! 轮询 `GetNotificationsAsync` 并按 id 差分更稳定（与 Windows 端做法一致）。
+//!
+//! 发送是单向投递：调用线程临时进入 COM 单元，构造 ToastGeneric XML 后交给
+//! `ToastNotifier.Show`。平台侧只拿布尔结果；系统是否真正弹出不受本库保证。
 
 /// 一条本机通知的采集结果。
 #[derive(Clone, Debug)]
@@ -165,6 +168,98 @@ mod imp {
         }
         Ok(out)
     }
+
+    /// 发送一条 Toast 提示；返回是否交给系统通知队列。
+    pub fn show(title: &str, text: &str) -> bool {
+        show_with("", title, text, None, false, "")
+    }
+
+    /// 发送或更新一条带进度条的传输通知。
+    ///
+    /// `tag` 相同的通知会覆盖前一条，progress 为 Some 时显示进度条，
+    /// indeterminate 为 true 时显示不确定进度。`value_string` 是进度条右侧的补充文案。
+    pub fn show_transfer(
+        tag: &str,
+        title: &str,
+        text: &str,
+        progress: Option<f64>,
+        indeterminate: bool,
+        value_string: &str,
+    ) -> bool {
+        show_with(tag, title, text, progress, indeterminate, value_string)
+    }
+
+    /// 构造并投递一条 Toast；进度条参数只在 progress 或 indeterminate 有效时写入。
+    fn show_with(
+        tag: &str,
+        title: &str,
+        text: &str,
+        progress: Option<f64>,
+        indeterminate: bool,
+        value_string: &str,
+    ) -> bool {
+        use windows::core::HSTRING;
+        use windows::Data::Xml::Dom::XmlDocument;
+        use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+        use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+
+        // 通知 API 是 WinRT：调用线程必须处于 COM 单元。
+        // 已初始化或已属于其它单元时忽略结果，继续发送。
+        unsafe {
+            let _ = RoInitialize(RO_INIT_MULTITHREADED);
+        }
+        let progress_xml = match progress {
+            Some(value) if !indeterminate => {
+                let bounded = value.clamp(0.0, 1.0);
+                format!(
+                    "<progress status=\"\" value=\"{bounded}\" valueStringOverride=\"{}\" />",
+                    escape_xml(value_string),
+                )
+            }
+            _ if indeterminate => format!(
+                "<progress status=\"\" value=\"indeterminate\" valueStringOverride=\"{}\" />",
+                escape_xml(value_string),
+            ),
+            _ => String::new(),
+        };
+        // XML 先转义再拼接，标题与正文中的特殊字符不会改变模板结构。
+        let xml = format!(
+            "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>{}</binding></visual></toast>",
+            escape_xml(title),
+            escape_xml(text),
+            progress_xml,
+        );
+        let result = (|| -> windows::core::Result<()> {
+            let document = XmlDocument::new()?;
+            document.LoadXml(&HSTRING::from(xml))?;
+            let notification = ToastNotification::CreateToastNotification(&document)?;
+            if !tag.is_empty() {
+                notification.SetTag(&HSTRING::from(tag))?;
+            }
+            let notifier = ToastNotificationManager::CreateToastNotifier()?;
+            notifier.Show(&notification)
+        })();
+        if let Err(e) = &result {
+            log::warn!("发送 Toast 失败: {}", e.message());
+        }
+        result.is_ok()
+    }
+
+    /// 按 XML 文本节点的转义规则替换五个预定义实体。
+    fn escape_xml(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        for ch in raw.chars() {
+            match ch {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '\"' => out.push_str("&quot;"),
+                '\'' => out.push_str("&apos;"),
+                _ => out.push(ch),
+            }
+        }
+        out
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -174,9 +269,41 @@ mod imp {
     pub fn list() -> Result<Vec<Notification>, String> {
         Err("非 Windows 平台不支持本机通知采集".to_string())
     }
+
+    pub fn show(_title: &str, _text: &str) -> bool {
+        false
+    }
+
+    pub fn show_transfer(
+        _tag: &str,
+        _title: &str,
+        _text: &str,
+        _progress: Option<f64>,
+        _indeterminate: bool,
+        _value_string: &str,
+    ) -> bool {
+        false
+    }
 }
 
 /// 读取当前全部本机通知。
 pub fn list() -> Result<Vec<Notification>, String> {
     imp::list()
+}
+
+/// 发送一条本机 Toast 提示；非 Windows 或未交给系统通知队列时返回 false。
+pub fn show(title: &str, text: &str) -> bool {
+    imp::show(title, text)
+}
+
+/// 发送或更新一条带进度条的传输通知。
+pub fn show_transfer(
+    tag: &str,
+    title: &str,
+    text: &str,
+    progress: Option<f64>,
+    indeterminate: bool,
+    value_string: &str,
+) -> bool {
+    imp::show_transfer(tag, title, text, progress, indeterminate, value_string)
 }

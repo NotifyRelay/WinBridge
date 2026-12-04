@@ -20,10 +20,11 @@
 |---|---|---|
 | Media session | `mediaSnapshot(): MediaSnapshot?` | Title, artist, position, duration, playback status, source app ID, cover bytes |
 | Local notifications | `listNotifications(): List<LocalNotification>` | WinRT `UserNotificationListener`; needs the `User Notification Listener` capability and a user grant |
+| Toast notifications | `showNotification(title, text)` / `showTransferNotification(tag, title, text, progress, indeterminate, valueString)` | Sends a toast on the calling thread; the latter updates the toast with the same tag and draws a progress bar; returns whether the notification was handed to the system |
 | System audio | `startAudioCapture(sink)` / `stopAudioCapture()` / `isAudioCapturing()` / `audioCaptureFormat()` | WASAPI loopback via cpal; PCM frames arrive on a delivery thread |
 | Logging | `setLogSink(sink)` | Forwards `log` records to the platform logger |
 
-Non-Windows builds compile: media returns `None`, notifications return an error, audio capture fails to open.
+Non-Windows builds compile: media returns `None`, notification listing returns an error, notification sending returns `false`, audio capture fails to open.
 
 ## Usage
 
@@ -64,7 +65,7 @@ Output: `target/release/winbridge.dll` and `target/release/notifyrelay-share-ent
 lib.rs            → module roots and uniffi::setup_scaffolding!
 ├── api/mod.rs    → UniFFI export surface: WinBridge, records, error, callback interfaces
 ├── media/        → SMTC session snapshot (cfg-gated; stub off Windows)
-├── notifications.rs → WinRT UserNotificationListener polling
+├── notifications.rs → WinRT UserNotificationListener polling and toast delivery
 ├── audio.rs      → WASAPI loopback capture and PCM delivery
 ├── logging.rs    → log bridge feeding the platform sink
 ├── share.rs      → share-target activation context reader

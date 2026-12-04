@@ -20,10 +20,11 @@
 |---|---|---|
 | 媒体会话 | `mediaSnapshot(): MediaSnapshot?` | 标题、艺术家、位置、时长、播放状态、来源应用 ID、封面字节 |
 | 本机通知 | `listNotifications(): List<LocalNotification>` | WinRT `UserNotificationListener`；需声明 `User Notification Listener` 能力并经用户授权 |
+| 通知发送 | `showNotification(title, text)` / `showTransferNotification(tag, title, text, progress, indeterminate, valueString)` | 在调用线程发送 Toast；后者按 tag 覆盖同一条通知并显示进度条；返回是否交给系统通知队列 |
 | 系统声音 | `startAudioCapture(sink)` / `stopAudioCapture()` / `isAudioCapturing()` / `audioCaptureFormat()` | 经 cpal 的 WASAPI 回环；PCM 帧在交付线程上回调 |
 | 日志 | `setLogSink(sink)` | 把 `log` 记录转交平台日志 |
 
-非 Windows 目标同样编译通过：媒体返回 `None`，通知返回错误，声音采集打不开设备。
+非 Windows 目标同样编译通过：媒体返回 `None`，通知读取返回错误，通知发送返回 false，声音采集打不开设备。
 
 ## 使用
 
@@ -64,7 +65,7 @@ cargo build --release
 lib.rs            → 模块根与 uniffi::setup_scaffolding!
 ├── api/mod.rs    → UniFFI 导出面：WinBridge、记录、错误与回调接口
 ├── media/        → SMTC 会话快照（cfg 守卫，非 Windows 为空桩）
-├── notifications.rs → WinRT UserNotificationListener 轮询
+├── notifications.rs → WinRT UserNotificationListener 轮询与 Toast 发送
 ├── audio.rs      → WASAPI 回环采集与 PCM 交付
 ├── logging.rs    → 日志桥，转交平台接收者
 ├── share.rs      → 共享目标激活上下文读取
