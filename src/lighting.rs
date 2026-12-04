@@ -208,6 +208,23 @@ where
     None
 }
 
+/// 对指定设备的可用句柄执行操作。
+///
+/// 设备不存在或不可用时不执行。
+#[cfg(target_os = "windows")]
+fn apply_to_device<F>(device_id: &str, apply: F) -> bool
+where
+    F: FnOnce(&DeviceEntry) -> Option<()>,
+{
+    with_device(device_id, |entry| {
+        if !entry.available() {
+            return None;
+        }
+        apply(entry)
+    })
+    .is_some()
+}
+
 /// 把颜色下发到指定设备。
 pub fn set_color(
     device_id: &str,
@@ -229,13 +246,7 @@ pub fn set_color(
             G: g,
             B: b,
         };
-        with_device(device_id, |entry| {
-            if !entry.available() {
-                return None;
-            }
-            entry.lamp.SetColor(color).ok()
-        })
-        .is_some()
+        apply_to_device(device_id, |entry| entry.lamp.SetColor(color).ok())
     }
 }
 
@@ -267,13 +278,7 @@ pub fn set_colors_for_indices(
                 B: *b,
             })
             .collect();
-        with_device(device_id, |entry| {
-            if !entry.available() {
-                return None;
-            }
-            entry.lamp.SetColorsForIndices(&rgba, &indices).ok()
-        })
-        .is_some()
+        apply_to_device(device_id, |entry| { entry.lamp.SetColorsForIndices(&rgba, &indices).ok() })
     }
 }
 
@@ -291,13 +296,7 @@ pub fn set_brightness(
     #[cfg(target_os = "windows")]
     {
         let level = level.clamp(0.0, 1.0);
-        with_device(device_id, |entry| {
-            if !entry.available() {
-                return None;
-            }
-            entry.lamp.SetBrightnessLevel(level).ok()
-        })
-        .is_some()
+        apply_to_device(device_id, |entry| entry.lamp.SetBrightnessLevel(level).ok())
     }
 }
 
@@ -337,16 +336,7 @@ pub fn start_rainbow(device_id: &str) -> bool {
     {
         stop_effects(device_id);
         let playlist = with_device(device_id, |entry| {
-            if !entry.available() {
-                return None;
-            }
-            let indices: Vec<i32> = (0..entry.lamp_count()).collect();
-            if indices.is_empty() {
-                return None;
-            }
-            let Ok(playlist) = LampArrayEffectPlaylist::new() else {
-                return None;
-            };
+            let (playlist, indices) = new_playlist(entry)?;
             let _ = playlist.SetEffectStartMode(LampArrayEffectStartMode::Sequential);
             let _ = playlist.SetRepetitionMode(LampArrayRepetitionMode::Forever);
             for (r, g, b) in [(255u8, 0u8, 0u8), (255, 255, 0), (0, 255, 0), (0, 0, 255)] {
@@ -365,17 +355,9 @@ pub fn start_rainbow(device_id: &str) -> bool {
                 let _ = effect.SetCompletionBehavior(LampArrayEffectCompletionBehavior::KeepState);
                 let _ = playlist.Append(&effect);
             }
-            let _ = playlist.Start();
             Some(playlist)
         });
-        let Some(playlist) = playlist else {
-            return false;
-        };
-        if let Ok(mut slot) = playlists_slot().lock() {
-            slot.retain(|(id, _)| id != device_id);
-            slot.push((device_id.to_string(), playlist));
-        }
-        true
+        start_playlist(device_id, playlist)
     }
 }
 
@@ -402,16 +384,7 @@ pub fn start_blink(
             B: b,
         };
         let playlist = with_device(device_id, |entry| {
-            if !entry.available() {
-                return None;
-            }
-            let indices: Vec<i32> = (0..entry.lamp_count()).collect();
-            if indices.is_empty() {
-                return None;
-            }
-            let Ok(playlist) = LampArrayEffectPlaylist::new() else {
-                return None;
-            };
+            let (playlist, indices) = new_playlist(entry)?;
             let Ok(effect) = LampArrayBlinkEffect::CreateInstance(&entry.lamp, &indices) else {
                 return None;
             };
@@ -430,18 +403,45 @@ pub fn start_blink(
             });
             let _ = effect.SetRepetitionMode(LampArrayRepetitionMode::Forever);
             let _ = playlist.Append(&effect);
-            let _ = playlist.Start();
             Some(playlist)
         });
-        let Some(playlist) = playlist else {
-            return false;
-        };
-        if let Ok(mut slot) = playlists_slot().lock() {
-            slot.retain(|(id, _)| id != device_id);
-            slot.push((device_id.to_string(), playlist));
-        }
-        true
+        start_playlist(device_id, playlist)
     }
+}
+
+/// 为设备新建播放列表并取其全部灯珠序号。
+///
+/// 设备不可用、没有灯珠或播放列表建不出时返回 None。
+#[cfg(target_os = "windows")]
+fn new_playlist(entry: &DeviceEntry) -> Option<(LampArrayEffectPlaylist, Vec<i32>)> {
+    if !entry.available() {
+        return None;
+    }
+    let indices: Vec<i32> = (0..entry.lamp_count()).collect();
+    if indices.is_empty() {
+        return None;
+    }
+    let playlist = LampArrayEffectPlaylist::new().ok()?;
+    Some((playlist, indices))
+}
+
+/// 启动播放列表并记入设备槽。
+///
+/// 播放列表为空表示设备不可用或没有灯珠，此时不启动。
+#[cfg(target_os = "windows")]
+fn start_playlist(
+    device_id: &str,
+    playlist: Option<LampArrayEffectPlaylist>,
+) -> bool {
+    let Some(playlist) = playlist else {
+        return false;
+    };
+    let _ = playlist.Start();
+    if let Ok(mut slot) = playlists_slot().lock() {
+        slot.retain(|(id, _)| id != device_id);
+        slot.push((device_id.to_string(), playlist));
+    }
+    true
 }
 
 /// 逐灯图案：按灯珠在设备平面上的位置计算颜色。
@@ -459,22 +459,24 @@ pub enum Pattern {
 ///
 /// 图案按灯珠在设备平面上的位置计算颜色，逐灯下发；下发后由系统保持该状态，
 /// 不再自动变化——动态图案由调用方按节奏重复下发。
+///
+/// 返回每颗灯珠算出的颜色，供调用方展示当前灯珠状态。
 pub fn apply_pattern(
     device_id: &str,
     pattern: Pattern,
     phase: f64,
-) -> bool {
+) -> Vec<(i32, (u8, u8, u8))> {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (device_id, pattern, phase);
-        false
+        Vec::new()
     }
 
     #[cfg(target_os = "windows")]
     {
         let lamps = lamp_layout(device_id);
         if lamps.is_empty() {
-            return false;
+            return Vec::new();
         }
         // 设备长轴：取坐标跨度更大的方向。
         let min_x = lamps.iter().map(|l| l.position[0]).fold(f32::MAX, f32::min);
@@ -488,6 +490,7 @@ pub fn apply_pattern(
         let span = if horizontal { span_x } else { span_y }.max(0.001);
         let mut colors = Vec::with_capacity(lamps.len());
         let mut indices = Vec::with_capacity(lamps.len());
+        let mut states = Vec::with_capacity(lamps.len());
         for lamp in lamps.iter() {
             let coordinate = if horizontal {
                 (lamp.position[0] - min_x) / span
@@ -497,8 +500,10 @@ pub fn apply_pattern(
             let rgb = pattern_color(pattern, coordinate, phase);
             colors.push(rgb);
             indices.push(lamp.index);
+            states.push((lamp.index, rgb));
         }
-        set_colors_for_indices(device_id, colors, indices)
+        set_colors_for_indices(device_id, colors, indices);
+        states
     }
 }
 

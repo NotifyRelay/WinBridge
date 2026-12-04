@@ -298,18 +298,28 @@ impl WinBridge {
     ///
     /// 图案按灯珠在设备平面上的位置计算颜色，逐灯下发后由系统保持该状态；
     /// 动态图案由调用方按节奏重复下发。
+    ///
+    /// 返回每颗灯珠算出的颜色，供调用方展示当前灯珠状态。
     pub fn apply_lighting_pattern(
         &self,
         device_id: String,
         pattern: LightingPattern,
         phase: f64,
-    ) -> bool {
+    ) -> Vec<LampState> {
         let pattern = match pattern {
             LightingPattern::Rainbow => crate::lighting::Pattern::Rainbow,
             LightingPattern::Breathing => crate::lighting::Pattern::Breathing,
             LightingPattern::Wave => crate::lighting::Pattern::Wave,
         };
         crate::lighting::apply_pattern(&device_id, pattern, phase)
+            .into_iter()
+            .map(|(index, color)| LampState {
+                index,
+                red: color.0,
+                green: color.1,
+                blue: color.2,
+            })
+            .collect()
     }
 
     // ===== 电源状态 =====
@@ -488,6 +498,19 @@ pub struct LampInfo {
     pub green_level_count: i32,
     /// 蓝色通道级数。
     pub blue_level_count: i32,
+}
+
+/// 一颗灯珠的当前状态。
+#[derive(uniffi::Record)]
+pub struct LampState {
+    /// 灯珠序号。
+    pub index: i32,
+    /// 当前颜色的红通道。
+    pub red: u8,
+    /// 当前颜色的绿通道。
+    pub green: u8,
+    /// 当前颜色的蓝通道。
+    pub blue: u8,
 }
 
 /// 屏幕主色。
