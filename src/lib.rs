@@ -8,6 +8,8 @@
 
 mod audio;
 mod keyboard;
+mod lighting;
+mod screen;
 mod logging;
 mod media;
 mod media_control;

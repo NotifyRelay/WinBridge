@@ -171,6 +171,147 @@ impl WinBridge {
         crate::audio::is_running()
     }
 
+    // ===== 动态光效 =====
+
+    /// 灯效设备列表。
+    pub fn lighting_devices(&self) -> Vec<LampDevice> {
+        crate::lighting::list_devices()
+            .into_iter()
+            .map(|device| LampDevice {
+                id: device.id,
+                name: device.name,
+                available: device.available,
+                lamp_count: device.lamp_count,
+                kind: device.kind,
+                vendor_id: device.vendor_id,
+                product_id: device.product_id,
+                bounding_box_width: device.bounding_box[0],
+                bounding_box_height: device.bounding_box[1],
+                bounding_box_depth: device.bounding_box[2],
+            })
+            .collect()
+    }
+
+    /// 指定设备的灯珠布局。
+    ///
+    /// 每颗灯珠给出序号、平面坐标、用途掩码与各通道级数。
+    pub fn lighting_lamp_layout(&self, device_id: String) -> Vec<LampInfo> {
+        crate::lighting::lamp_layout(&device_id)
+            .into_iter()
+            .map(|lamp| LampInfo {
+                index: lamp.index,
+                x: lamp.position[0],
+                y: lamp.position[1],
+                z: lamp.position[2],
+                purposes: lamp.purposes,
+                red_level_count: lamp.red_level_count,
+                green_level_count: lamp.green_level_count,
+                blue_level_count: lamp.blue_level_count,
+            })
+            .collect()
+    }
+
+    /// 启动灯效设备监视；已在监视时返回成功（幂等）。
+    pub fn start_lighting_watch(&self) -> Result<(), WinBridgeError> {
+        crate::lighting::start_watching().map_err(WinBridgeError::native)
+    }
+
+    /// 停止灯效设备监视并释放设备列表。
+    pub fn stop_lighting_watch(&self) {
+        crate::lighting::stop_watching();
+    }
+
+    /// 把颜色下发到指定设备。
+    pub fn set_lighting_color(
+        &self,
+        device_id: String,
+        r: u8,
+        g: u8,
+        b: u8,
+    ) -> bool {
+        crate::lighting::set_color(&device_id, r, g, b)
+    }
+
+    /// 按灯珠下标下发逐灯颜色到指定设备。
+    ///
+    /// 颜色与下标须等长；长度不符时整批不生效。
+    pub fn set_lighting_colors_for_indices(
+        &self,
+        device_id: String,
+        colors: Vec<LampColor>,
+        indices: Vec<i32>,
+    ) -> bool {
+        let rgb = colors
+            .into_iter()
+            .map(|color| (color.r, color.g, color.b))
+            .collect();
+        crate::lighting::set_colors_for_indices(&device_id, rgb, indices)
+    }
+
+    /// 设置指定设备的亮度（0.0~1.0）。
+    pub fn set_lighting_brightness(
+        &self,
+        device_id: String,
+        level: f64,
+    ) -> bool {
+        crate::lighting::set_brightness(&device_id, level)
+    }
+
+    /// 关闭指定设备的灯效。
+    pub fn turn_off_lighting(&self, device_id: String) -> bool {
+        crate::lighting::turn_off(&device_id)
+    }
+
+    /// 在指定设备上启动彩虹效果。
+    pub fn start_lighting_rainbow(&self, device_id: String) -> bool {
+        crate::lighting::start_rainbow(&device_id)
+    }
+
+    /// 在指定设备上启动闪烁效果。
+    pub fn start_lighting_blink(
+        &self,
+        device_id: String,
+        r: u8,
+        g: u8,
+        b: u8,
+    ) -> bool {
+        crate::lighting::start_blink(&device_id, r, g, b)
+    }
+
+    /// 停止指定设备的灯效。
+    pub fn stop_lighting_effects(&self, device_id: String) {
+        crate::lighting::stop_effects(&device_id);
+    }
+
+    /// 抓取屏幕主色。
+    ///
+    /// 抓取失败时返回 None。
+    pub fn capture_screen_color(&self) -> Option<ScreenColor> {
+        crate::screen::capture_color().map(|color| ScreenColor {
+            r: color.r,
+            g: color.g,
+            b: color.b,
+        })
+    }
+
+    /// 把逐灯图案下发到指定设备。
+    ///
+    /// 图案按灯珠在设备平面上的位置计算颜色，逐灯下发后由系统保持该状态；
+    /// 动态图案由调用方按节奏重复下发。
+    pub fn apply_lighting_pattern(
+        &self,
+        device_id: String,
+        pattern: LightingPattern,
+        phase: f64,
+    ) -> bool {
+        let pattern = match pattern {
+            LightingPattern::Rainbow => crate::lighting::Pattern::Rainbow,
+            LightingPattern::Breathing => crate::lighting::Pattern::Breathing,
+            LightingPattern::Wave => crate::lighting::Pattern::Wave,
+        };
+        crate::lighting::apply_pattern(&device_id, pattern, phase)
+    }
+
     // ===== 电源状态 =====
 
     /// 读取当前电源状态；读取失败时返回错误。
@@ -301,4 +442,83 @@ pub enum MediaKey {
     Previous,
     /// 下一首。
     Next,
+}
+
+/// 灯效设备的快照。
+#[derive(uniffi::Record)]
+pub struct LampDevice {
+    /// 设备标识。
+    pub id: String,
+    /// 设备显示名。
+    pub name: String,
+    /// 当前是否可控制。
+    pub available: bool,
+    /// 灯珠数量。
+    pub lamp_count: i32,
+    /// 设备形态。
+    pub kind: String,
+    /// 厂商标识。
+    pub vendor_id: u16,
+    /// 产品标识。
+    pub product_id: u16,
+    /// 设备整体尺寸。
+    pub bounding_box_width: f32,
+    /// 设备整体尺寸。
+    pub bounding_box_height: f32,
+    /// 设备整体尺寸。
+    pub bounding_box_depth: f32,
+}
+
+/// 一颗灯珠的布局信息。
+#[derive(uniffi::Record)]
+pub struct LampInfo {
+    /// 灯珠序号。
+    pub index: i32,
+    /// 灯珠在设备平面上的横坐标。
+    pub x: f32,
+    /// 灯珠在设备平面上的纵坐标。
+    pub y: f32,
+    /// 灯珠高度。
+    pub z: f32,
+    /// 灯珠用途掩码。
+    pub purposes: u32,
+    /// 红色通道级数。
+    pub red_level_count: i32,
+    /// 绿色通道级数。
+    pub green_level_count: i32,
+    /// 蓝色通道级数。
+    pub blue_level_count: i32,
+}
+
+/// 屏幕主色。
+#[derive(uniffi::Record)]
+pub struct ScreenColor {
+    /// 红。
+    pub r: u8,
+    /// 绿。
+    pub g: u8,
+    /// 蓝。
+    pub b: u8,
+}
+
+/// 逐灯图案。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LightingPattern {
+    /// 彩虹带：色相沿设备长轴渐变。
+    Rainbow,
+    /// 呼吸：整体亮度随时间起伏。
+    Breathing,
+    /// 波形：亮度按位置做正弦起伏。
+    Wave,
+}
+
+/// 灯珠颜色。
+#[derive(uniffi::Record)]
+pub struct LampColor {
+    /// 红。
+    pub r: u8,
+    /// 绿。
+    pub g: u8,
+    /// 蓝。
+    pub b: u8,
 }

@@ -2,7 +2,7 @@
 
 [English](README.md) · **中文**
 
-> NotifyRelay 的 Windows 原生能力，经 UniFFI 暴露给 Kotlin：系统媒体会话（SMTC）与播放控制、本机通知、系统声音回环采集、电源状态、会话锁屏状态、全局键盘钩子与共享目标入口程序。
+> NotifyRelay 的 Windows 原生能力，经 UniFFI 暴露给 Kotlin：系统媒体会话（SMTC）与播放控制、本机通知、系统声音回环采集、电源状态、会话锁屏状态、全局键盘钩子、RGB 灯效设备与共享目标入口程序。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)]()
@@ -26,9 +26,11 @@
 | 会话锁屏 | `isSessionLocked(): Boolean` | 输入桌面 `Default` 是否仍能打开 |
 | 媒体控制 | `sendMediaControl(action: MediaKey)` | 对当前 SMTC 会话下发；会话不支持时回退为注入系统媒体键 |
 | 键盘监听 | `startKeyboardHook(sink)` / `stopKeyboardHook()` / `isKeyToggled(key)` / `isKeyAsyncDown(key)` | 经 `keytap` 取全局键盘事件，键为物理键位名（`A`、`Digit1`、`ShiftLeft`），事件在交付线程上送达 |
+| 灯效 | `lightingDevices()` / `startLightingWatch()` / `stopLightingWatch()` / `lightingLampLayout(deviceId)` / `setLightingColor(deviceId, r, g, b)` / `setLightingBrightness(deviceId, level)` / `setLightingColorsForIndices(deviceId, colors, indices)` / `turnOffLighting(deviceId)` / `startLightingRainbow(deviceId)` / `startLightingBlink(deviceId, r, g, b)` / `stopLightingEffects(deviceId)` / `applyLightingPattern(deviceId, pattern, phase)` | WinRT `LampArray` 设备，按设备标识逐个寻址；跨设备的批量语义属调用方 |
+| 屏幕取色 | `captureScreenColor()` | 经 GDI 抓取屏幕主色，直方图加权口径与归档的 Windows 端一致 |
 | 日志 | `setLogSink(sink)` | 把 `log` 记录转交平台日志 |
 
-非 Windows 目标同样编译通过：媒体返回 `None`，通知读取返回错误，通知发送返回 false，声音采集打不开设备，电源状态读不到，会话不被判为锁屏，媒体控制与键盘钩子无动作。
+非 Windows 目标同样编译通过：媒体返回 `None`，通知读取返回错误，通知发送返回 false，声音采集打不开设备，电源状态读不到，会话不被判为锁屏，媒体控制与键盘钩子无动作，灯效设备列表为空，屏幕取色返回 `None`。
 
 ## 使用
 
@@ -76,6 +78,8 @@ lib.rs            → 模块根与 uniffi::setup_scaffolding!
 ├── power.rs      → 电源状态读取与变化通知
 ├── session.rs    → 会话锁屏状态
 ├── keyboard.rs   → 全局键盘监听与按键状态
+├── lighting.rs   → RGB 灯效设备，按设备标识逐个寻址
+├── screen.rs     → 屏幕取色，供自动灯效使用
 ├── watch.rs      → 监听类能力的共用骨架
 ├── logging.rs    → 日志桥，转交平台接收者
 ├── share.rs      → 共享目标激活上下文读取

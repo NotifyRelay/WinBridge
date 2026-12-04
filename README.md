@@ -2,7 +2,7 @@
 
 **English** · [中文](README.zh.md)
 
-> Windows native capabilities for NotifyRelay, exposed to Kotlin through UniFFI: system media session (SMTC) and playback control, local notifications, system audio loopback capture, power status, session lock state, a global keyboard hook, and the share-target entry program.
+> Windows native capabilities for NotifyRelay, exposed to Kotlin through UniFFI: system media session (SMTC) and playback control, local notifications, system audio loopback capture, power status, session lock state, a global keyboard hook, RGB lighting devices, and the share-target entry program.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)]()
@@ -26,9 +26,11 @@
 | Session lock | `isSessionLocked(): Boolean` | Whether the input desktop `Default` can still be opened |
 | Media control | `sendMediaControl(action: MediaKey)` | Plays on the current SMTC session; falls back to injecting a system media key |
 | Keyboard listener | `startKeyboardHook(sink)` / `stopKeyboardHook()` / `isKeyToggled(key)` / `isKeyAsyncDown(key)` | Global keyboard events via `keytap`; keys are physical key names (`A`, `Digit1`, `ShiftLeft`); events arrive on a delivery thread |
+| Lighting | `lightingDevices()` / `startLightingWatch()` / `stopLightingWatch()` / `lightingLampLayout(deviceId)` / `setLightingColor(deviceId, r, g, b)` / `setLightingBrightness(deviceId, level)` / `setLightingColorsForIndices(deviceId, colors, indices)` / `turnOffLighting(deviceId)` / `startLightingRainbow(deviceId)` / `startLightingBlink(deviceId, r, g, b)` / `stopLightingEffects(deviceId)` / `applyLightingPattern(deviceId, pattern, phase)` | WinRT `LampArray` devices, addressed one device at a time; batching across devices belongs to the caller |
+| Screen color | `captureScreenColor()` | Predominant screen color via GDI capture; the histogram weighting matches the archived Windows client |
 | Logging | `setLogSink(sink)` | Forwards `log` records to the platform logger |
 
-Non-Windows builds compile: media returns `None`, notification listing returns an error, notification sending returns `false`, audio capture fails to open, power status reading fails, the session is never reported as locked, media control and the keyboard hook do nothing.
+Non-Windows builds compile: media returns `None`, notification listing returns an error, notification sending returns `false`, audio capture fails to open, power status reading fails, the session is never reported as locked, media control and the keyboard hook do nothing, lighting returns an empty device list, and screen color capture returns `None`.
 
 ## Usage
 
@@ -76,6 +78,8 @@ lib.rs            → module roots and uniffi::setup_scaffolding!
 ├── power.rs      → power status reading and change notification
 ├── session.rs    → session lock state
 ├── keyboard.rs   → global keyboard listener and key state
+├── lighting.rs   → RGB lighting devices, addressed one device at a time
+├── screen.rs     → screen color capture for automatic lighting
 ├── watch.rs      → shared skeleton for listener-style capabilities
 ├── logging.rs    → log bridge feeding the platform sink
 ├── share.rs      → share-target activation context reader

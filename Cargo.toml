@@ -59,6 +59,14 @@ windows = { version = "0.58", features = [
     "Win32_System_LibraryLoader",
     # 钩子线程 id：GetCurrentThreadId
     "Win32_System_Threading",
+    # 动态光效：LampArray 设备访问、设备枚举与效果播放列表
+    "Devices_Lights",
+    "Devices_Lights_Effects",
+    "Devices_Enumeration",
+    # 灯珠平面坐标
+    "Foundation_Numerics",
+    # 屏幕取色：GDI 抓取与位图读取
+    "Win32_Graphics_Gdi",
 ] }
 # 系统声音采集：cpal 在 Windows 上对渲染设备打开输入流即自动置
 # AUDCLNT_STREAMFLAGS_LOOPBACK，等价于 WASAPI 回环采集。
