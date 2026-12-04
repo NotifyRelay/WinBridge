@@ -31,6 +31,32 @@ pub fn capture_color() -> Option<ScreenColor> {
     None
 }
 
+/// 屏幕帧。
+///
+/// 像素按 BGRA 排列；提供按位置与按区域取色。
+#[cfg(target_os = "windows")]
+pub use gdi::Frame;
+
+/// 屏幕帧。
+///
+/// 非 Windows 平台无屏幕帧。
+#[cfg(not(target_os = "windows"))]
+pub struct Frame;
+
+/// 抓取屏幕帧。
+///
+/// 抓取失败时返回 None。
+#[cfg(target_os = "windows")]
+pub fn capture_frame() -> Option<Frame> {
+    gdi::capture_frame()
+}
+
+/// 非 Windows 平台无屏幕帧。
+#[cfg(not(target_os = "windows"))]
+pub fn capture_frame() -> Option<Frame> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -26,6 +26,14 @@ const VALUES_PER_BIN: usize = 32;
 
 /// 抓取屏幕主色。
 pub fn capture_color() -> Option<ScreenColor> {
+    let pixels = capture_pixels()?;
+    predominant_color(&pixels)
+}
+
+/// 抓取屏幕像素。
+///
+/// 抓取失败时返回 None。像素按 BGRA 排列。
+fn capture_pixels() -> Option<Vec<u8>> {
     // SAFETY: 取屏幕 DC 与创建内存 DC 都是 Win32 调用，无外部内存借用。
     unsafe {
         let screen_dc = GetDC(HWND(std::ptr::null_mut()));
@@ -97,8 +105,69 @@ pub fn capture_color() -> Option<ScreenColor> {
         if !stretched.as_bool() || read == 0 {
             return None;
         }
-        predominant_color(&pixels)
+        Some(pixels)
     }
+}
+
+/// 屏幕帧。
+///
+/// 像素按 BGRA 排列，每行 [B, G, R, A]。
+#[derive(Clone)]
+pub struct Frame {
+    /// 帧宽。
+    pub width: u32,
+    /// 帧高。
+    pub height: u32,
+    /// 像素数据。
+    pub pixels: Vec<u8>,
+}
+
+impl Frame {
+
+    /// 取指定区域的平均颜色。
+    ///
+    /// 区域按像素计；空区域返回黑色。
+    pub fn average_color(&self, x: u32, y: u32, width: u32, height: u32) -> (u8, u8, u8) {
+        if width == 0 || height == 0 {
+            return (0, 0, 0);
+        }
+        let mut sum_r = 0u64;
+        let mut sum_g = 0u64;
+        let mut sum_b = 0u64;
+        let mut count = 0u64;
+        for row in y..(y + height).min(self.height) {
+            for col in x..(x + width).min(self.width) {
+                let offset = ((row * self.width + col) * 4) as usize;
+                if offset + 3 > self.pixels.len() {
+                    continue;
+                }
+                sum_b += self.pixels[offset] as u64;
+                sum_g += self.pixels[offset + 1] as u64;
+                sum_r += self.pixels[offset + 2] as u64;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return (0, 0, 0);
+        }
+        (
+            (sum_r / count) as u8,
+            (sum_g / count) as u8,
+            (sum_b / count) as u8,
+        )
+    }
+}
+
+/// 抓取屏幕帧。
+///
+/// 抓取失败时返回 None。
+pub fn capture_frame() -> Option<Frame> {
+    let pixels = capture_pixels()?;
+    Some(Frame {
+        width: CAPTURE_WIDTH as u32,
+        height: CAPTURE_HEIGHT as u32,
+        pixels,
+    })
 }
 
 /// 高亮桶占比阈值：累计到该比例的桶即停止收集。

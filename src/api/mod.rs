@@ -283,6 +283,28 @@ impl WinBridge {
         crate::lighting::stop_effects(&device_id);
     }
 
+    /// 按区域取屏幕平均色。
+    ///
+    /// 每个区域给出左上角坐标与宽高，坐标与尺寸以抓取分辨率（160×90）计。
+    /// 返回值与区域一一对应；抓取失败时返回空列表。
+    pub fn sample_screen_colors(&self, regions: Vec<ScreenRegion>) -> Vec<ScreenColor> {
+        let Some(frame) = crate::screen::capture_frame() else {
+            return Vec::new();
+        };
+        regions
+            .iter()
+            .map(|region| {
+                let (r, g, b) = frame.average_color(
+                    region.x,
+                    region.y,
+                    region.width,
+                    region.height,
+                );
+                ScreenColor { r, g, b }
+            })
+            .collect()
+    }
+
     /// 抓取屏幕主色。
     ///
     /// 抓取失败时返回 None。
@@ -294,33 +316,7 @@ impl WinBridge {
         })
     }
 
-    /// 把逐灯图案下发到指定设备。
-    ///
-    /// 图案按灯珠在设备平面上的位置计算颜色，逐灯下发后由系统保持该状态；
-    /// 动态图案由调用方按节奏重复下发。
-    ///
-    /// 返回每颗灯珠算出的颜色，供调用方展示当前灯珠状态。
-    pub fn apply_lighting_pattern(
-        &self,
-        device_id: String,
-        pattern: LightingPattern,
-        phase: f64,
-    ) -> Vec<LampState> {
-        let pattern = match pattern {
-            LightingPattern::Rainbow => crate::lighting::Pattern::Rainbow,
-            LightingPattern::Breathing => crate::lighting::Pattern::Breathing,
-            LightingPattern::Wave => crate::lighting::Pattern::Wave,
-        };
-        crate::lighting::apply_pattern(&device_id, pattern, phase)
-            .into_iter()
-            .map(|(index, color)| LampState {
-                index,
-                red: color.0,
-                green: color.1,
-                blue: color.2,
-            })
-            .collect()
-    }
+
 
     // ===== 电源状态 =====
 
@@ -500,17 +496,18 @@ pub struct LampInfo {
     pub blue_level_count: i32,
 }
 
-/// 一颗灯珠的当前状态。
+
+/// 屏幕上的一个矩形区域。
 #[derive(uniffi::Record)]
-pub struct LampState {
-    /// 灯珠序号。
-    pub index: i32,
-    /// 当前颜色的红通道。
-    pub red: u8,
-    /// 当前颜色的绿通道。
-    pub green: u8,
-    /// 当前颜色的蓝通道。
-    pub blue: u8,
+pub struct ScreenRegion {
+    /// 左上角横坐标。
+    pub x: u32,
+    /// 左上角纵坐标。
+    pub y: u32,
+    /// 区域宽。
+    pub width: u32,
+    /// 区域高。
+    pub height: u32,
 }
 
 /// 屏幕主色。
@@ -524,16 +521,6 @@ pub struct ScreenColor {
     pub b: u8,
 }
 
-/// 逐灯图案。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum LightingPattern {
-    /// 彩虹带：色相沿设备长轴渐变。
-    Rainbow,
-    /// 呼吸：整体亮度随时间起伏。
-    Breathing,
-    /// 波形：亮度按位置做正弦起伏。
-    Wave,
-}
 
 /// 灯珠颜色。
 #[derive(uniffi::Record)]
