@@ -11,10 +11,12 @@
 //! 宁可丢状态也不拖慢输入路径。
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
+
+use crate::watch::{Running, Slot};
 
 /// 钩子回调的返回约定：交回下一个钩子继续处理。
 const CALL_NEXT: isize = 0;
@@ -74,7 +76,7 @@ impl EventQueue {
             queue = guard;
             if timeout.timed_out() {
                 // 超时只用于检查停止标志。
-                if !RUNNING.load(Ordering::SeqCst) {
+                if !RUNNING.is_running() {
                     return None;
                 }
             }
@@ -91,7 +93,7 @@ impl EventQueue {
 }
 
 /// 监听是否运行中。
-static RUNNING: AtomicBool = AtomicBool::new(false);
+static RUNNING: Running = Running::new();
 
 /// 钩子安装线程 id：停止时向其投递退出消息。
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
@@ -103,11 +105,7 @@ struct Watcher {
 }
 
 /// 监听的全局槽。
-static WATCHER: std::sync::OnceLock<Mutex<Option<Watcher>>> = std::sync::OnceLock::new();
-
-fn watcher_slot() -> &'static Mutex<Option<Watcher>> {
-    WATCHER.get_or_init(|| Mutex::new(None))
-}
+static WATCHER: Slot<Watcher> = Slot::new();
 
 /// 系统钩子回调：只入队，不做任何耗时工作。
 #[cfg(target_os = "windows")]
@@ -137,7 +135,7 @@ unsafe extern "system" fn on_low_level_keyboard(
 /// 当前监听的队列：系统回调线程读取，不持锁等待。
 #[cfg(target_os = "windows")]
 fn current_queue() -> Option<Arc<EventQueue>> {
-    static QUEUE: std::sync::OnceLock<Mutex<Option<Arc<EventQueue>>>> = std::sync::OnceLock::new();
+    static QUEUE: OnceLock<Mutex<Option<Arc<EventQueue>>>> = OnceLock::new();
     let slot = QUEUE.get_or_init(|| Mutex::new(None));
     let guard = slot.lock().ok()?;
     guard.clone()
@@ -148,30 +146,22 @@ fn current_queue() -> Option<Arc<EventQueue>> {
 /// 平台侧接收者在**独立交付线程**被调用。钩子回调只入队，
 /// 系统输入路径上不做任何耗时工作。
 pub fn start(sink: Box<dyn crate::api::KeyEventSink>) -> Result<(), String> {
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        return Ok(());
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
+    if let Err(e) = crate::watch::enter_or_reject(&RUNNING, "键盘钩子") {
         let _ = sink;
-        RUNNING.store(false, Ordering::SeqCst);
-        return Err("非 Windows 平台无键盘钩子".to_string());
+        return Err(e);
     }
 
     #[cfg(target_os = "windows")]
     {
         let queue = Arc::new(EventQueue::default());
         {
-            let slot = watcher_slot();
-            let Ok(mut guard) = slot.lock() else {
-                RUNNING.store(false, Ordering::SeqCst);
-                return Err("键盘钩子全局槽加锁失败".to_string());
-            };
-            *guard = Some(Watcher {
+            if !WATCHER.set(Watcher {
                 queue: queue.clone(),
                 sink: Arc::from(sink),
-            });
+            }) {
+                RUNNING.leave();
+                return Err("键盘钩子全局槽加锁失败".to_string());
+            }
         }
 
         // 交付线程：读队列并回调平台侧，与输入路径彻底分离。
@@ -180,7 +170,7 @@ pub fn start(sink: Box<dyn crate::api::KeyEventSink>) -> Result<(), String> {
             .name("keyboard-delivery".to_string())
             .spawn(move || delivery_loop(delivery_queue))
             .map_err(|e| {
-                RUNNING.store(false, Ordering::SeqCst);
+                RUNNING.leave();
                 format!("键盘交付线程启动失败: {e}")
             })?;
 
@@ -190,7 +180,7 @@ pub fn start(sink: Box<dyn crate::api::KeyEventSink>) -> Result<(), String> {
             .name("keyboard-hook".to_string())
             .spawn(move || hook_thread(hook_queue))
             .map_err(|e| {
-                RUNNING.store(false, Ordering::SeqCst);
+                RUNNING.leave();
                 format!("键盘钩子线程启动失败: {e}")
             })?;
 
@@ -229,7 +219,7 @@ fn hook_thread(queue: Arc<EventQueue>) {
 
     if hook.0.is_null() {
         log::warn!("键盘钩子安装失败");
-        RUNNING.store(false, Ordering::SeqCst);
+        RUNNING.leave();
         queue.close();
         return;
     }
@@ -257,26 +247,31 @@ fn hook_thread(queue: Arc<EventQueue>) {
 
 /// 交付线程：读事件队列并回调平台侧。
 fn delivery_loop(queue: Arc<EventQueue>) {
-    while RUNNING.load(Ordering::SeqCst) {
+    while RUNNING.is_running() {
         let Some(event) = queue.pop() else {
             return;
         };
-        let sink = {
-            let Ok(slot) = watcher_slot().lock() else {
-                return;
-            };
-            match slot.as_ref() {
-                Some(watcher) => watcher.sink.clone(),
-                None => return,
-            }
+        let Some(sink) = current_sink() else {
+            return;
         };
         sink.on_key(event.vk_code, event.is_down);
     }
 }
 
+/// 取出当前监听的平台接收者。
+///
+/// 锁在取出后即释放：平台回调在锁外执行，不占住全局槽。
+fn current_sink() -> Option<Arc<dyn crate::api::KeyEventSink>> {
+    let slot = WATCHER.lock()?;
+    match slot.as_ref() {
+        Some(watcher) => Some(watcher.sink.clone()),
+        None => None,
+    }
+}
+
 /// 停止键盘钩子；未启动时无副作用。
 pub fn stop() {
-    if !RUNNING.swap(false, Ordering::SeqCst) {
+    if !RUNNING.leave() {
         return;
     }
 
@@ -295,7 +290,7 @@ pub fn stop() {
         }
 
         // 关闭队列：交付线程随之退出。
-        if let Ok(mut slot) = watcher_slot().lock() {
+        if let Some(mut slot) = WATCHER.lock() {
             if let Some(watcher) = slot.as_ref() {
                 watcher.queue.close();
             }

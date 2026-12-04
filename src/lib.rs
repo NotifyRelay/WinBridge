@@ -14,6 +14,7 @@ mod media_control;
 mod notifications;
 mod power;
 mod session;
+mod watch;
 // 共享入口可执行程序复用激活读取，故公开
 pub mod share;
 

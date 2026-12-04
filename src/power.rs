@@ -7,10 +7,11 @@
 //! 回调运行在系统投递的线程上，必须快速返回：回调内只置位信号，
 //! 状态读取与平台回调都在独立交付线程上进行。
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
+
+use crate::watch::{Running, Slot};
 
 /// 电源状态快照。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +39,7 @@ fn change_signal() -> &'static (Mutex<bool>, Condvar) {
 }
 
 /// 监听是否运行中。
-static RUNNING: AtomicBool = AtomicBool::new(false);
+static RUNNING: Running = Running::new();
 
 /// 订阅参数的可发送包装。
 ///
@@ -69,11 +70,7 @@ struct Watcher {
 }
 
 /// 监听的全局槽；`Mutex` 保护回调与句柄的并发访问。
-static WATCHER: OnceLock<Mutex<Option<Watcher>>> = OnceLock::new();
-
-fn watcher_slot() -> &'static Mutex<Option<Watcher>> {
-    WATCHER.get_or_init(|| Mutex::new(None))
-}
+static WATCHER: Slot<Watcher> = Slot::new();
 
 /// 读取当前电源状态；读取失败时返回 `None`。
 #[cfg(target_os = "windows")]
@@ -120,15 +117,9 @@ unsafe extern "system" fn on_power_change(
 ///
 /// 平台侧接收者在**独立交付线程**被调用，线程随监听停止而结束。
 pub fn start(sink: Box<dyn crate::api::PowerStatusSink>) -> Result<(), String> {
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        return Ok(());
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
+    if let Err(e) = crate::watch::enter_or_reject(&RUNNING, "电源状态监听") {
         let _ = sink;
-        RUNNING.store(false, Ordering::SeqCst);
-        return Err("非 Windows 平台无电源状态监听".to_string());
+        return Err(e);
     }
 
     #[cfg(target_os = "windows")]
@@ -176,7 +167,7 @@ pub fn start(sink: Box<dyn crate::api::PowerStatusSink>) -> Result<(), String> {
                             windows::Win32::System::Power::PowerSettingUnregisterNotification(*registered);
                     };
                 }
-                RUNNING.store(false, Ordering::SeqCst);
+                RUNNING.leave();
                 return Err(format!("电源设置注册失败: {code:?}"));
             }
             handles.push(windows::Win32::System::Power::HPOWERNOTIFY(handle as isize));
@@ -188,12 +179,9 @@ pub fn start(sink: Box<dyn crate::api::PowerStatusSink>) -> Result<(), String> {
                 handles,
                 sink: Arc::from(sink),
             };
-        match watcher_slot().lock() {
-            Ok(mut slot) => *slot = Some(watcher),
-            Err(_) => {
-                RUNNING.store(false, Ordering::SeqCst);
-                return Err("电源状态全局槽加锁失败".to_string());
-            }
+        if !WATCHER.set(watcher) {
+            RUNNING.leave();
+            return Err("电源状态全局槽加锁失败".to_string());
         }
 
         // 交付线程：系统回调只置位信号，实际的状态读取与平台回调在此进行。
@@ -201,7 +189,7 @@ pub fn start(sink: Box<dyn crate::api::PowerStatusSink>) -> Result<(), String> {
             .name("power-status".to_string())
             .spawn(delivery_loop)
             .map_err(|e| {
-                RUNNING.store(false, Ordering::SeqCst);
+                RUNNING.leave();
                 format!("电源状态交付线程启动失败: {e}")
             })?;
 
@@ -213,7 +201,7 @@ pub fn start(sink: Box<dyn crate::api::PowerStatusSink>) -> Result<(), String> {
 fn delivery_loop() {
     let mut previous = read();
     loop {
-        if !RUNNING.load(Ordering::SeqCst) {
+        if !RUNNING.is_running() {
             return;
         }
         {
@@ -222,7 +210,7 @@ fn delivery_loop() {
                 return;
             };
             while !*pending {
-                if !RUNNING.load(Ordering::SeqCst) {
+                if !RUNNING.is_running() {
                     return;
                 }
                 // 超时只为检查停止标志，不产生状态回调。
@@ -233,7 +221,7 @@ fn delivery_loop() {
             }
             *pending = false;
         }
-        if !RUNNING.load(Ordering::SeqCst) {
+        if !RUNNING.is_running() {
             return;
         }
         let current = read();
@@ -242,22 +230,27 @@ fn delivery_loop() {
         }
         previous = current;
         let Some(status) = current else { continue };
-        let sink = {
-            let Ok(slot) = watcher_slot().lock() else {
-                return;
-            };
-            match slot.as_ref() {
-                Some(watcher) => watcher.sink.clone(),
-                None => return,
-            }
+        let Some(sink) = current_sink() else {
+            return;
         };
         sink.on_change(status.percent, status.charging);
     }
 }
 
+/// 取出当前监听的平台接收者。
+///
+/// 锁在取出后即释放：平台回调在锁外执行，不占住全局槽。
+fn current_sink() -> Option<Arc<dyn crate::api::PowerStatusSink>> {
+    let slot = WATCHER.lock()?;
+    match slot.as_ref() {
+        Some(watcher) => Some(watcher.sink.clone()),
+        None => None,
+    }
+}
+
 /// 停止电源状态监听并释放注册句柄；未启动时无副作用。
 pub fn stop() {
-    if !RUNNING.swap(false, Ordering::SeqCst) {
+    if !RUNNING.leave() {
         return;
     }
 
@@ -274,7 +267,7 @@ pub fn stop() {
     {
         use windows::Win32::System::Power::PowerSettingUnregisterNotification;
 
-        if let Ok(mut slot) = watcher_slot().lock() {
+        if let Some(mut slot) = WATCHER.lock() {
             if let Some(watcher) = slot.as_mut() {
                 for handle in &watcher.handles {
                     // SAFETY: handle 来自本库的成功注册。
