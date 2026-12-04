@@ -2,7 +2,7 @@
 
 [English](README.md) · **中文**
 
-> NotifyRelay 的 Windows 原生能力，经 UniFFI 暴露给 Kotlin：系统媒体会话（SMTC）、本机通知、系统声音回环采集与共享目标入口程序。
+> NotifyRelay 的 Windows 原生能力，经 UniFFI 暴露给 Kotlin：系统媒体会话（SMTC）与播放控制、本机通知、系统声音回环采集、电源状态、会话锁屏状态、全局键盘钩子与共享目标入口程序。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)]()
@@ -12,7 +12,7 @@
 
 ## 概述
 
-`winbridge` 是原生（`cdylib`）Rust 库。Kotlin 侧使用 UniFFI 生成的绑定；导出面为 `src/api/` 中的 `WinBridge` 对象，外加 `LogSink` 与 `PcmSink` 两个回调接口。
+`winbridge` 是原生（`cdylib`）Rust 库。Kotlin 侧使用 UniFFI 生成的绑定；导出面为 `src/api/` 中的 `WinBridge` 对象，外加 `LogSink`、`PcmSink`、`PowerStatusSink` 与 `KeyEventSink` 四个回调接口。
 
 ## 能力
 
@@ -22,9 +22,13 @@
 | 本机通知 | `listNotifications(): List<LocalNotification>` | WinRT `UserNotificationListener`；需声明 `User Notification Listener` 能力并经用户授权 |
 | 通知发送 | `showNotification(title, text)` / `showTransferNotification(tag, title, text, progress, indeterminate, valueString)` | 在调用线程发送 Toast；后者按 tag 覆盖同一条通知并显示进度条；返回是否交给系统通知队列 |
 | 系统声音 | `startAudioCapture(sink)` / `stopAudioCapture()` / `isAudioCapturing()` / `audioCaptureFormat()` | 经 cpal 的 WASAPI 回环；PCM 帧在交付线程上回调 |
+| 电源状态 | `powerStatus(): PowerStatus` / `startPowerWatch(sink)` / `stopPowerWatch()` | 读数取自 `GetSystemPowerStatus`；变化经 `PowerSettingRegisterNotification` 监听电池余量与交流电来源 |
+| 会话锁屏 | `isSessionLocked(): Boolean` | 输入桌面 `Default` 是否仍能打开 |
+| 媒体控制 | `sendMediaControl(action: MediaKey)` | 对当前 SMTC 会话下发；会话不支持时回退为注入系统媒体键 |
+| 键盘钩子 | `startKeyboardHook(sink)` / `stopKeyboardHook()` / `isKeyToggled(vk)` / `isKeyAsyncDown(vk)` | 全局 `WH_KEYBOARD_LL` 钩子；钩子回调只入队，事件在交付线程上送达 |
 | 日志 | `setLogSink(sink)` | 把 `log` 记录转交平台日志 |
 
-非 Windows 目标同样编译通过：媒体返回 `None`，通知读取返回错误，通知发送返回 false，声音采集打不开设备。
+非 Windows 目标同样编译通过：媒体返回 `None`，通知读取返回错误，通知发送返回 false，声音采集打不开设备，电源状态读不到，会话不被判为锁屏，媒体控制与键盘钩子无动作。
 
 ## 使用
 
@@ -65,8 +69,12 @@ cargo build --release
 lib.rs            → 模块根与 uniffi::setup_scaffolding!
 ├── api/mod.rs    → UniFFI 导出面：WinBridge、记录、错误与回调接口
 ├── media/        → SMTC 会话快照（cfg 守卫，非 Windows 为空桩）
+├── media_control.rs → 当前会话的播放控制，媒体键回退
 ├── notifications.rs → WinRT UserNotificationListener 轮询与 Toast 发送
 ├── audio.rs      → WASAPI 回环采集与 PCM 交付
+├── power.rs      → 电源状态读取与变化通知
+├── session.rs    → 会话锁屏状态
+├── keyboard.rs   → 全局低级键盘钩子与按键状态
 ├── logging.rs    → 日志桥，转交平台接收者
 ├── share.rs      → 共享目标激活上下文读取
 └── bin/share-entry.rs → MSIX 的 Executable：读激活内容后拉起主程序

@@ -171,6 +171,71 @@ impl WinBridge {
         crate::audio::is_running()
     }
 
+    // ===== 电源状态 =====
+
+    /// 读取当前电源状态；读取失败时返回错误。
+    pub fn power_status(&self) -> Result<PowerStatus, WinBridgeError> {
+        crate::power::read().map(|status| PowerStatus {
+            percent: status.percent,
+            charging: status.charging,
+        }).ok_or_else(|| WinBridgeError::native("读取电源状态失败"))
+    }
+
+    /// 启动电源状态监听；已在运行时返回成功（幂等）。
+    ///
+    /// `sink` 在独立交付线程被调用，参数为新的状态快照。
+    pub fn start_power_watch(&self, sink: Box<dyn PowerStatusSink>) -> Result<(), WinBridgeError> {
+        crate::power::start(sink).map_err(WinBridgeError::native)
+    }
+
+    /// 停止电源状态监听。
+    pub fn stop_power_watch(&self) {
+        crate::power::stop();
+    }
+
+    // ===== 会话锁屏 =====
+
+    /// 会话是否已锁屏。
+    ///
+    /// 判据：能否打开输入桌面 `Default`；锁屏后输入桌面被系统切换到 `Winlogon`。
+    pub fn is_session_locked(&self) -> bool {
+        crate::session::is_locked()
+    }
+
+    // ===== 媒体控制 =====
+
+    /// 下发一条媒体控制指令。
+    ///
+    /// 优先对当前会话调用其控制接口，会话不支持时回退为注入系统媒体键。
+    pub fn send_media_control(&self, action: MediaKey) -> bool {
+        crate::media_control::send(action)
+    }
+
+    // ===== 键盘钩子 =====
+
+    /// 启动全局低级键盘钩子；已在运行时返回成功（幂等）。
+    ///
+    /// `sink` 在独立交付线程被调用。钩子回调只入队，
+    /// 系统输入路径上不做任何耗时工作。
+    pub fn start_keyboard_hook(&self, sink: Box<dyn KeyEventSink>) -> Result<(), WinBridgeError> {
+        crate::keyboard::start(sink).map_err(WinBridgeError::native)
+    }
+
+    /// 停止键盘钩子。
+    pub fn stop_keyboard_hook(&self) {
+        crate::keyboard::stop();
+    }
+
+    /// 取按键的当前锁定状态（切换键）。
+    pub fn is_key_toggled(&self, vk_code: u32) -> bool {
+        crate::keyboard::is_toggled(vk_code)
+    }
+
+    /// 取按键的当前物理按下状态（全局异步真值）。
+    pub fn is_key_async_down(&self, vk_code: u32) -> bool {
+        crate::keyboard::is_async_down(vk_code)
+    }
+
     /// 采集流格式：`(采样率, 声道数)`；未运行时为 `(0, 0)`。
     pub fn audio_capture_format(&self) -> AudioFormat {
         let (sample_rate, channels) = crate::audio::format();
@@ -188,4 +253,52 @@ pub struct AudioFormat {
     pub sample_rate: i32,
     /// 声道数。
     pub channels: i32,
+}
+
+/// 本机电源状态。
+#[derive(uniffi::Record)]
+pub struct PowerStatus {
+    /// 剩余电量百分比（0-100）。
+    pub percent: u8,
+    /// 是否处于充电状态。
+    pub charging: bool,
+}
+
+/// 电源状态变化的接收者。
+///
+/// `on_change` 在独立交付线程被调用（非系统回调线程），参数为新的状态快照。
+#[uniffi::export(callback_interface)]
+pub trait PowerStatusSink: Send + Sync {
+    /// 电源状态已变化。
+    fn on_change(&self, percent: u8, charging: bool);
+}
+
+/// 一个按键事件。
+#[derive(uniffi::Record)]
+pub struct KeyEvent {
+    /// 虚拟键码。
+    pub vk_code: u32,
+    /// 是否为按下（false 为抬起）。
+    pub is_down: bool,
+}
+
+/// 按键事件的接收者。
+///
+/// `on_key` 在独立交付线程被调用（非系统输入线程），
+/// 因此可以实现耗时逻辑而不影响系统输入响应。
+#[uniffi::export(callback_interface)]
+pub trait KeyEventSink: Send + Sync {
+    /// 一个按键事件。
+    fn on_key(&self, vk_code: u32, is_down: bool);
+}
+
+/// 媒体控制动作。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MediaKey {
+    /// 播放与暂停切换。
+    PlayPause,
+    /// 上一首。
+    Previous,
+    /// 下一首。
+    Next,
 }

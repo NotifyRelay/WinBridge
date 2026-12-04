@@ -45,6 +45,20 @@ windows = { version = "0.58", features = [
     # 读取激活上下文前初始化线程的 COM 单元（RoInitialize）
     "Win32_System_WinRT",
     "Storage",
+    # 电源状态：GetSystemPowerStatus 与 PowerSettingRegisterNotification
+    "Win32_System_Power",
+    # 电源设置 GUID 常量（电池余量、交流电来源）
+    "Win32_System_SystemServices",
+    # 会话锁屏判定：OpenInputDesktop
+    "Win32_System_StationsAndDesktops",
+    # 键盘钩子：SetWindowsHookExW 与消息循环
+    "Win32_UI_WindowsAndMessaging",
+    # 按键状态与媒体键注入：GetKeyState、GetAsyncKeyState、keybd_event
+    "Win32_UI_Input_KeyboardAndMouse",
+    # 钩子线程的模块句柄：GetModuleHandleW
+    "Win32_System_LibraryLoader",
+    # 钩子线程 id：GetCurrentThreadId
+    "Win32_System_Threading",
 ] }
 # 系统声音采集：cpal 在 Windows 上对渲染设备打开输入流即自动置
 # AUDCLNT_STREAMFLAGS_LOOPBACK，等价于 WASAPI 回环采集。
