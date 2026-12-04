@@ -59,10 +59,7 @@ impl<T> Slot<T> {
     /// 加锁取用槽内容；槽尚未初始化时返回 None。
     pub fn lock(&self) -> Option<MutexGuard<'_, Option<T>>> {
         let inner = self.inner.get_or_init(|| Mutex::new(None));
-        match inner.lock() {
-            Ok(guard) => Some(guard),
-            Err(_) => None,
-        }
+        inner.lock().ok()
     }
 
     /// 放入监听内容；槽尚未初始化时返回 false。

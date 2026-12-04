@@ -63,6 +63,9 @@ windows = { version = "0.58", features = [
 # 系统声音采集：cpal 在 Windows 上对渲染设备打开输入流即自动置
 # AUDCLNT_STREAMFLAGS_LOOPBACK，等价于 WASAPI 回环采集。
 cpal = "0.18"
+# 全局键盘监听：观察专用，钩子过程在模块句柄上取 NULL，
+# 装在专用线程上，不占用平台线程。
+keytap = "0.4"
 
 [profile.release]
 opt-level = 3

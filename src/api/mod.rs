@@ -227,13 +227,13 @@ impl WinBridge {
     }
 
     /// 取按键的当前锁定状态（切换键）。
-    pub fn is_key_toggled(&self, vk_code: u32) -> bool {
-        crate::keyboard::is_toggled(vk_code)
+    pub fn is_key_toggled(&self, key: String) -> bool {
+        crate::keyboard::is_toggled(&key)
     }
 
     /// 取按键的当前物理按下状态（全局异步真值）。
-    pub fn is_key_async_down(&self, vk_code: u32) -> bool {
-        crate::keyboard::is_async_down(vk_code)
+    pub fn is_key_async_down(&self, key: String) -> bool {
+        crate::keyboard::is_async_down(&key)
     }
 
     /// 采集流格式：`(采样率, 声道数)`；未运行时为 `(0, 0)`。
@@ -276,8 +276,8 @@ pub trait PowerStatusSink: Send + Sync {
 /// 一个按键事件。
 #[derive(uniffi::Record)]
 pub struct KeyEvent {
-    /// 虚拟键码。
-    pub vk_code: u32,
+    /// 物理键位标识：键名（如 `A`、`Digit1`）或 `unknown:<码>`。
+    pub key: String,
     /// 是否为按下（false 为抬起）。
     pub is_down: bool,
 }
@@ -289,7 +289,7 @@ pub struct KeyEvent {
 #[uniffi::export(callback_interface)]
 pub trait KeyEventSink: Send + Sync {
     /// 一个按键事件。
-    fn on_key(&self, vk_code: u32, is_down: bool);
+    fn on_key(&self, key: String, is_down: bool);
 }
 
 /// 媒体控制动作。

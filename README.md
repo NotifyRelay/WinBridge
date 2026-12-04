@@ -25,7 +25,7 @@
 | Power status | `powerStatus(): PowerStatus` / `startPowerWatch(sink)` / `stopPowerWatch()` | `GetSystemPowerStatus` for the reading; `PowerSettingRegisterNotification` on battery level and AC source for changes |
 | Session lock | `isSessionLocked(): Boolean` | Whether the input desktop `Default` can still be opened |
 | Media control | `sendMediaControl(action: MediaKey)` | Plays on the current SMTC session; falls back to injecting a system media key |
-| Keyboard hook | `startKeyboardHook(sink)` / `stopKeyboardHook()` / `isKeyToggled(vk)` / `isKeyAsyncDown(vk)` | Global `WH_KEYBOARD_LL` hook; the hook callback only enqueues, events arrive on a delivery thread |
+| Keyboard listener | `startKeyboardHook(sink)` / `stopKeyboardHook()` / `isKeyToggled(key)` / `isKeyAsyncDown(key)` | Global keyboard events via `keytap`; keys are physical key names (`A`, `Digit1`, `ShiftLeft`); events arrive on a delivery thread |
 | Logging | `setLogSink(sink)` | Forwards `log` records to the platform logger |
 
 Non-Windows builds compile: media returns `None`, notification listing returns an error, notification sending returns `false`, audio capture fails to open, power status reading fails, the session is never reported as locked, media control and the keyboard hook do nothing.
@@ -62,6 +62,7 @@ Output: `target/release/winbridge.dll` and `target/release/notifyrelay-share-ent
 | `uniffi` | `=0.29.4`, matching the `uniffi_bindgen` inside Gobley 0.3.7 |
 | Windows SDK | required for the SMTC, notification and share-target APIs |
 | `windows` crate | `0.58` |
+| `keytap` crate | `0.4` — global keyboard listener |
 
 ## Architecture
 
@@ -74,7 +75,8 @@ lib.rs            → module roots and uniffi::setup_scaffolding!
 ├── audio.rs      → WASAPI loopback capture and PCM delivery
 ├── power.rs      → power status reading and change notification
 ├── session.rs    → session lock state
-├── keyboard.rs   → global low-level keyboard hook and key state
+├── keyboard.rs   → global keyboard listener and key state
+├── watch.rs      → shared skeleton for listener-style capabilities
 ├── logging.rs    → log bridge feeding the platform sink
 ├── share.rs      → share-target activation context reader
 └── bin/share-entry.rs → MSIX Executable: reads activation, launches the main app

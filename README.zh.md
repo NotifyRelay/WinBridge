@@ -25,7 +25,7 @@
 | 电源状态 | `powerStatus(): PowerStatus` / `startPowerWatch(sink)` / `stopPowerWatch()` | 读数取自 `GetSystemPowerStatus`；变化经 `PowerSettingRegisterNotification` 监听电池余量与交流电来源 |
 | 会话锁屏 | `isSessionLocked(): Boolean` | 输入桌面 `Default` 是否仍能打开 |
 | 媒体控制 | `sendMediaControl(action: MediaKey)` | 对当前 SMTC 会话下发；会话不支持时回退为注入系统媒体键 |
-| 键盘钩子 | `startKeyboardHook(sink)` / `stopKeyboardHook()` / `isKeyToggled(vk)` / `isKeyAsyncDown(vk)` | 全局 `WH_KEYBOARD_LL` 钩子；钩子回调只入队，事件在交付线程上送达 |
+| 键盘监听 | `startKeyboardHook(sink)` / `stopKeyboardHook()` / `isKeyToggled(key)` / `isKeyAsyncDown(key)` | 经 `keytap` 取全局键盘事件，键为物理键位名（`A`、`Digit1`、`ShiftLeft`），事件在交付线程上送达 |
 | 日志 | `setLogSink(sink)` | 把 `log` 记录转交平台日志 |
 
 非 Windows 目标同样编译通过：媒体返回 `None`，通知读取返回错误，通知发送返回 false，声音采集打不开设备，电源状态读不到，会话不被判为锁屏，媒体控制与键盘钩子无动作。
@@ -62,6 +62,7 @@ cargo build --release
 | `uniffi` | `=0.29.4`，与 Gobley 0.3.7 内置的 `uniffi_bindgen` 一致 |
 | Windows SDK | SMTC、通知与共享目标的 API 所需 |
 | `windows` crate | `0.58` |
+| `keytap` crate | `0.4`——全局键盘监听 |
 
 ## 架构
 
@@ -74,7 +75,8 @@ lib.rs            → 模块根与 uniffi::setup_scaffolding!
 ├── audio.rs      → WASAPI 回环采集与 PCM 交付
 ├── power.rs      → 电源状态读取与变化通知
 ├── session.rs    → 会话锁屏状态
-├── keyboard.rs   → 全局低级键盘钩子与按键状态
+├── keyboard.rs   → 全局键盘监听与按键状态
+├── watch.rs      → 监听类能力的共用骨架
 ├── logging.rs    → 日志桥，转交平台接收者
 ├── share.rs      → 共享目标激活上下文读取
 └── bin/share-entry.rs → MSIX 的 Executable：读激活内容后拉起主程序
