@@ -28,9 +28,10 @@
 | Keyboard listener | `startKeyboardHook(sink)` / `stopKeyboardHook()` / `isKeyToggled(key)` / `isKeyAsyncDown(key)` | Global keyboard events via `keytap`; keys are physical key names (`A`, `Digit1`, `ShiftLeft`); events arrive on a delivery thread |
 | Lighting | `lightingDevices()` / `startLightingWatch()` / `stopLightingWatch()` / `lightingLampLayout(deviceId)` / `setLightingColor(deviceId, r, g, b)` / `setLightingBrightness(deviceId, level)` / `setLightingColorsForIndices(deviceId, colors, indices)` / `turnOffLighting(deviceId)` / `startLightingRainbow(deviceId)` / `startLightingBlink(deviceId, r, g, b)` / `stopLightingEffects(deviceId)` / `applyLightingPattern(deviceId, pattern, phase)` | WinRT `LampArray` devices, addressed one device at a time; batching across devices belongs to the caller |
 | Screen color | `captureScreenColor()` | Predominant screen color via GDI capture; the histogram weighting matches the archived Windows client |
+| Motherboard ARGB | `argbDevices()` / `openArgbDevice(deviceId)` / `closeArgbDevice()` / `setArgbFrameColors(deviceId, colors)` / `setArgbLedColor(deviceId, index, r, g, b)` / `flushArgbFrame(deviceId)` | USB HID controller; the frame holds 220 slots sent as 11 data reports plus one latch report; a writer thread keeps resending the frame because the controller needs continuous frames |
 | Logging | `setLogSink(sink)` | Forwards `log` records to the platform logger |
 
-Non-Windows builds compile: media returns `None`, notification listing returns an error, notification sending returns `false`, audio capture fails to open, power status reading fails, the session is never reported as locked, media control and the keyboard hook do nothing, lighting returns an empty device list, and screen color capture returns `None`.
+Non-Windows builds compile: media returns `None`, notification listing returns an error, notification sending returns `false`, audio capture fails to open, power status reading fails, the session is never reported as locked, media control and the keyboard hook do nothing, lighting returns an empty device list, screen color capture returns `None`, and the ARGB controller is absent.
 
 ## Usage
 
@@ -65,6 +66,7 @@ Output: `target/release/winbridge.dll` and `target/release/notifyrelay-share-ent
 | Windows SDK | required for the SMTC, notification and share-target APIs |
 | `windows` crate | `0.58` |
 | `keytap` crate | `0.4` — global keyboard listener |
+| `hidapi` crate | `2.6` — USB HID access for the motherboard ARGB controller |
 
 ## Architecture
 
@@ -80,6 +82,7 @@ lib.rs            → module roots and uniffi::setup_scaffolding!
 ├── keyboard.rs   → global keyboard listener and key state
 ├── lighting.rs   → RGB lighting devices, addressed one device at a time
 ├── screen.rs     → screen color capture for automatic lighting
+├── argb.rs      → motherboard ARGB controller over USB HID
 ├── watch.rs      → shared skeleton for listener-style capabilities
 ├── logging.rs    → log bridge feeding the platform sink
 ├── share.rs      → share-target activation context reader

@@ -28,9 +28,10 @@
 | 键盘监听 | `startKeyboardHook(sink)` / `stopKeyboardHook()` / `isKeyToggled(key)` / `isKeyAsyncDown(key)` | 经 `keytap` 取全局键盘事件，键为物理键位名（`A`、`Digit1`、`ShiftLeft`），事件在交付线程上送达 |
 | 灯效 | `lightingDevices()` / `startLightingWatch()` / `stopLightingWatch()` / `lightingLampLayout(deviceId)` / `setLightingColor(deviceId, r, g, b)` / `setLightingBrightness(deviceId, level)` / `setLightingColorsForIndices(deviceId, colors, indices)` / `turnOffLighting(deviceId)` / `startLightingRainbow(deviceId)` / `startLightingBlink(deviceId, r, g, b)` / `stopLightingEffects(deviceId)` / `applyLightingPattern(deviceId, pattern, phase)` | WinRT `LampArray` 设备，按设备标识逐个寻址；跨设备的批量语义属调用方 |
 | 屏幕取色 | `captureScreenColor()` | 经 GDI 抓取屏幕主色，直方图加权口径与归档的 Windows 端一致 |
+| 主板 ARGB | `argbDevices()` / `openArgbDevice(deviceId)` / `closeArgbDevice()` / `setArgbFrameColors(deviceId, colors)` / `setArgbLedColor(deviceId, index, r, g, b)` / `flushArgbFrame(deviceId)` | USB HID 控制器；帧含 220 槽位，11 个数据报文加一个 latch 报文下发；控制器需连续帧，写帧线程持续重发当前帧 |
 | 日志 | `setLogSink(sink)` | 把 `log` 记录转交平台日志 |
 
-非 Windows 目标同样编译通过：媒体返回 `None`，通知读取返回错误，通知发送返回 false，声音采集打不开设备，电源状态读不到，会话不被判为锁屏，媒体控制与键盘钩子无动作，灯效设备列表为空，屏幕取色返回 `None`。
+非 Windows 目标同样编译通过：媒体返回 `None`，通知读取返回错误，通知发送返回 false，声音采集打不开设备，电源状态读不到，会话不被判为锁屏，媒体控制与键盘钩子无动作，灯效设备列表为空，屏幕取色返回 `None`，主板 ARGB 控制器不存在。
 
 ## 使用
 
@@ -65,6 +66,7 @@ cargo build --release
 | Windows SDK | SMTC、通知与共享目标的 API 所需 |
 | `windows` crate | `0.58` |
 | `keytap` crate | `0.4`——全局键盘监听 |
+| `hidapi` crate | `2.6`——主板 ARGB 控制器的 USB HID 访问 |
 
 ## 架构
 
@@ -80,6 +82,7 @@ lib.rs            → 模块根与 uniffi::setup_scaffolding!
 ├── keyboard.rs   → 全局键盘监听与按键状态
 ├── lighting.rs   → RGB 灯效设备，按设备标识逐个寻址
 ├── screen.rs     → 屏幕取色，供自动灯效使用
+├── argb.rs      → 主板 ARGB 控制器（USB HID）
 ├── watch.rs      → 监听类能力的共用骨架
 ├── logging.rs    → 日志桥，转交平台接收者
 ├── share.rs      → 共享目标激活上下文读取

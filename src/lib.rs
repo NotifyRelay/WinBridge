@@ -6,6 +6,7 @@
 //! 系统声音采集（`audio`）、电源状态（`power`）、会话锁屏（`session`）、
 //! 键盘钩子（`keyboard`）与共享目标激活（`share`）。
 
+mod argb;
 mod audio;
 mod keyboard;
 mod lighting;

@@ -75,6 +75,9 @@ cpal = "0.18"
 # 装在专用线程上，不占用平台线程。
 keytap = "0.4"
 
+# 主板 ARGB 控制器：USB HID 直控，设备枚举与报文写入
+hidapi = "2.6"
+
 [profile.release]
 opt-level = 3
 lto       = true

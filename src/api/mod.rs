@@ -171,6 +171,64 @@ impl WinBridge {
         crate::audio::is_running()
     }
 
+    // ===== 主板 ARGB 控制器 =====
+
+    /// 主板 ARGB 控制器列表。
+    pub fn argb_devices(&self) -> Vec<ArgbDevice> {
+        crate::argb::list_devices()
+            .into_iter()
+            .map(|device| ArgbDevice {
+                id: device.id,
+                name: device.name,
+                lamp_count: device.lamp_count,
+                header_count: device.header_count,
+                leds_per_header: device.leds_per_header,
+            })
+            .collect()
+    }
+
+    /// 打开主板 ARGB 控制器。
+    pub fn open_argb_device(&self, device_id: String) -> Result<(), WinBridgeError> {
+        crate::argb::open(&device_id).map_err(WinBridgeError::native)
+    }
+
+    /// 关闭主板 ARGB 控制器。
+    pub fn close_argb_device(&self) {
+        crate::argb::close();
+    }
+
+    /// 写入指定灯珠槽位的颜色。
+    pub fn set_argb_led_color(
+        &self,
+        device_id: String,
+        index: u32,
+        r: u8,
+        g: u8,
+        b: u8,
+    ) -> bool {
+        crate::argb::set_led_color(&device_id, index as usize, r, g, b)
+    }
+
+    /// 把整帧颜色写入帧缓冲。
+    ///
+    /// 颜色按槽位顺序给出；写帧线程负责下发。
+    pub fn set_argb_frame_colors(
+        &self,
+        device_id: String,
+        colors: Vec<LampColor>,
+    ) -> bool {
+        let rgb = colors
+            .into_iter()
+            .map(|color| (color.r, color.g, color.b))
+            .collect();
+        crate::argb::set_frame_colors(&device_id, rgb)
+    }
+
+    /// 立即下发一帧。
+    pub fn flush_argb_frame(&self, device_id: String) -> bool {
+        crate::argb::flush(&device_id)
+    }
+
     // ===== 动态光效 =====
 
     /// 灯效设备列表。
@@ -508,6 +566,21 @@ pub struct ScreenRegion {
     pub width: u32,
     /// 区域高。
     pub height: u32,
+}
+
+/// 主板 ARGB 控制器的快照。
+#[derive(uniffi::Record)]
+pub struct ArgbDevice {
+    /// 设备标识：HID 设备路径。
+    pub id: String,
+    /// 设备显示名。
+    pub name: String,
+    /// 帧内可寻址的灯珠槽位数。
+    pub lamp_count: i32,
+    /// ARGB 接口路数。
+    pub header_count: i32,
+    /// 每路占用的槽位数。
+    pub leds_per_header: i32,
 }
 
 /// 屏幕主色。
