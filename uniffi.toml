@@ -2,7 +2,7 @@
 # Gobley 的 KotlinBindingGenerator::new_config 直接把配置文件的根表按扁平结构反序列化，
 # 不读取 [bindings.kotlin] 子表（与官方 uniffi-bindgen 不同）。故所有键写在顶层。
 
-package_name = "notifyrelay.winbridge.ffi"
+package_name = "com.xzyht.notifyrelay.winbridge.ffi"
 
 # 生成的 Kotlin 绑定以此为动态库名进行 JNA 加载，与 cargo 产出的 winbridge.dll 对应。
 cdylib_name = "winbridge"
