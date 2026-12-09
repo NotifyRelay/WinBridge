@@ -128,7 +128,7 @@ impl WinBridge {
 
     /// 发送或更新一条带进度条的传输通知。
     ///
-    /// `tag` 相同的通知覆盖前一条；`progress` 为 null 且 `indeterminate` 为 false 时不显示进度条。
+    /// `tag` 相同的通知原地更新（数据绑定 + `ToastNotifier.Update`）；`progress` 为 null 或 `indeterminate` 为 true 时显示不确定进度。
     pub fn show_transfer_notification(
         &self,
         tag: String,

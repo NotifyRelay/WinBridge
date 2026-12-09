@@ -7,8 +7,9 @@
 //! 采集为轮询式：WinRT 的 `NotificationChanged` 事件在非 UI 线程上不可靠，
 //! 轮询 `GetNotificationsAsync` 并按 id 差分更稳定（与 Windows 端做法一致）。
 //!
-//! 发送是单向投递：调用线程临时进入 COM 单元，构造 ToastGeneric XML 后交给
-//! `ToastNotifier.Show`。平台侧只拿布尔结果；系统是否真正弹出不受本库保证。
+//! 发送在调用线程临时进入 COM 单元后投递：普通提示构造 ToastGeneric XML 交给
+//! `ToastNotifier.Show`；传输通知带数据绑定，首次 Show 之后用
+//! `ToastNotifier.Update` 原地改进度，平台侧只拿布尔结果；系统是否真正弹出不受本库保证。
 
 /// 一条本机通知的采集结果。
 #[derive(Clone, Debug)]
@@ -27,14 +28,41 @@ pub struct Notification {
 
 #[cfg(target_os = "windows")]
 mod imp {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Mutex;
+
     use super::Notification;
+    use windows::core::HSTRING;
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
     use windows::UI::Notifications::Management::{
         UserNotificationListener, UserNotificationListenerAccessStatus,
     };
-    use windows::UI::Notifications::NotificationKinds;
+    use windows::UI::Notifications::{
+        NotificationData, NotificationKinds, NotificationUpdateResult, ToastNotification,
+        ToastNotificationManager, ToastNotifier,
+    };
 
     /// 图标请求边长：与 Windows 侧通知图标尺寸一致。
     const ICON_SIZE: f32 = 48.0;
+
+    /// 传输通知的绑定键：XML 占位符与 `NotificationData` 的键必须同名。
+    const KEY_TITLE: &str = "transferTitle";
+    const KEY_TEXT: &str = "transferText";
+    const KEY_PROGRESS: &str = "transferProgress";
+    const KEY_LABEL: &str = "transferLabel";
+
+    /// 带数据绑定的 Toast 内容：首帧与后续更新共用同一份模板。
+    const TRANSFER_MARKUP: &str = concat!(
+        "<text>{transferTitle}</text><text>{transferText}</text>",
+        "<progress value=\"{transferProgress}\" valueStringOverride=\"{transferLabel}\" />"
+    );
+
+    /// 串行化 Show/Update：并发的首次事件会各自 Show，留下两条同 tag 通知。
+    static SHOW_LOCK: Mutex<()> = Mutex::new(());
+
+    /// `NotificationData` 的序号：系统按序号丢弃乱序送达的更新。
+    static SEQUENCE: AtomicU32 = AtomicU32::new(1);
 
     /// 获取监听器；未授权时返回错误说明。
     fn listener() -> Result<UserNotificationListener, String> {
@@ -171,13 +199,13 @@ mod imp {
 
     /// 发送一条 Toast 提示；返回是否交给系统通知队列。
     pub fn show(title: &str, text: &str) -> bool {
-        show_with("", title, text, None, false, "")
+        show_plain(title, text)
     }
 
     /// 发送或更新一条带进度条的传输通知。
     ///
-    /// `tag` 相同的通知会覆盖前一条，progress 为 Some 时显示进度条，
-    /// indeterminate 为 true 时显示不确定进度。`value_string` 是进度条右侧的补充文案。
+    /// 通知带数据绑定：首次 `Show` 之后只用 `ToastNotifier.Update` 改绑定值。
+    /// 同 tag 重新 `Show` 会让旧横幅先收起再弹新横幅，进度更新必须走 `Update`。
     pub fn show_transfer(
         tag: &str,
         title: &str,
@@ -186,63 +214,133 @@ mod imp {
         indeterminate: bool,
         value_string: &str,
     ) -> bool {
-        show_with(tag, title, text, progress, indeterminate, value_string)
+        if tag.is_empty() {
+            return show_plain(title, text);
+        }
+        let value = if indeterminate { None } else { progress };
+        show_transfer_with(tag, title, text, value, value_string)
     }
 
-    /// 构造并投递一条 Toast；进度条参数只在 progress 或 indeterminate 有效时写入。
-    fn show_with(
+    /// 普通提示：无进度条、无更新语义，每次都是新通知。
+    fn show_plain(title: &str, text: &str) -> bool {
+        init_com();
+        // XML 先转义再拼接，标题与正文中的特殊字符不会改变模板结构。
+        let xml = format!(
+            "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
+            escape_xml(title),
+            escape_xml(text),
+        );
+        let notification = match toast_from_xml(&xml) {
+            Ok(notification) => notification,
+            Err(e) => {
+                log::warn!("构造 Toast 失败: {}", e.message());
+                return false;
+            }
+        };
+        let Some(notifier) = notifier() else {
+            return false;
+        };
+        match notifier.Show(&notification) {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!("发送 Toast 失败: {}", e.message());
+                false
+            }
+        }
+    }
+
+    /// 传输通知：Show 一次带数据绑定的通知，之后原地更新绑定值。
+    fn show_transfer_with(
         tag: &str,
         title: &str,
         text: &str,
         progress: Option<f64>,
-        indeterminate: bool,
-        value_string: &str,
+        label: &str,
     ) -> bool {
-        use windows::core::HSTRING;
-        use windows::Data::Xml::Dom::XmlDocument;
-        use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
-        use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+        let _guard = SHOW_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        init_com();
+        let Some(notifier) = notifier() else {
+            return false;
+        };
+        let data = match transfer_data(title, text, progress, label) {
+            Ok(data) => data,
+            Err(e) => {
+                log::warn!("构造通知数据失败: {}", e.message());
+                return false;
+            }
+        };
+        let tag = HSTRING::from(tag);
 
-        // 通知 API 是 WinRT：调用线程必须处于 COM 单元。
-        // 已初始化或已属于其它单元时忽略结果，继续发送。
+        // 已有同 tag 通知：只改绑定值，系统原地刷新，不重建横幅
+        match notifier.UpdateWithTag(&data, &tag) {
+            Ok(result) if result == NotificationUpdateResult::Succeeded => return true,
+            Ok(result) => log::debug!("传输通知更新未生效: {result:?}，改为重建"),
+            Err(e) => log::warn!("更新传输通知失败: {}，改为重建", e.message()),
+        }
+
+        // 首次或通知已被系统清除：Show 带绑定占位符的通知，随后补一次 Update 填值
+        let xml = format!(
+            "<toast><visual><binding template=\"ToastGeneric\">{TRANSFER_MARKUP}</binding></visual></toast>"
+        );
+        let result = (|| -> windows::core::Result<()> {
+            let notification = toast_from_xml(&xml)?;
+            notification.SetTag(&tag)?;
+            notification.SetData(&data)?;
+            notifier.Show(&notification)
+        })();
+        match result {
+            Ok(()) => {
+                // 部分系统版本不把 Show 时携带的数据应用到首帧；序号递增，避免这次刷新被判为过期
+                if let Ok(refreshed) = transfer_data(title, text, progress, label) {
+                    let _ = notifier.UpdateWithTag(&refreshed, &tag);
+                }
+                true
+            }
+            Err(e) => {
+                log::warn!("发送传输通知失败: {}", e.message());
+                false
+            }
+        }
+    }
+
+    /// 进入 COM 多线程单元：通知 API 是 WinRT，已初始化时忽略结果。
+    fn init_com() {
         unsafe {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
         }
-        let progress_xml = match progress {
-            Some(value) if !indeterminate => {
-                let bounded = value.clamp(0.0, 1.0);
-                format!(
-                    "<progress status=\"\" value=\"{bounded}\" valueStringOverride=\"{}\" />",
-                    escape_xml(value_string),
-                )
-            }
-            _ if indeterminate => format!(
-                "<progress status=\"\" value=\"indeterminate\" valueStringOverride=\"{}\" />",
-                escape_xml(value_string),
-            ),
-            _ => String::new(),
+    }
+
+    /// 取 Toast 通知器；未打包运行（无应用标识）时系统拒绝创建。
+    fn notifier() -> Option<ToastNotifier> {
+        ToastNotificationManager::CreateToastNotifier().ok()
+    }
+
+    /// 由 XML 文本构造 Toast 通知对象。
+    fn toast_from_xml(xml: &str) -> windows::core::Result<ToastNotification> {
+        let document = XmlDocument::new()?;
+        document.LoadXml(&HSTRING::from(xml))?;
+        ToastNotification::CreateToastNotification(&document)
+    }
+
+    /// 传输通知的数据绑定内容。
+    fn transfer_data(
+        title: &str,
+        text: &str,
+        progress: Option<f64>,
+        label: &str,
+    ) -> windows::core::Result<NotificationData> {
+        let data = NotificationData::new()?;
+        let values = data.Values()?;
+        let progress = match progress {
+            Some(value) => format!("{:.4}", value.clamp(0.0, 1.0)),
+            None => "indeterminate".to_string(),
         };
-        // XML 先转义再拼接，标题与正文中的特殊字符不会改变模板结构。
-        let xml = format!(
-            "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>{}</binding></visual></toast>",
-            escape_xml(title),
-            escape_xml(text),
-            progress_xml,
-        );
-        let result = (|| -> windows::core::Result<()> {
-            let document = XmlDocument::new()?;
-            document.LoadXml(&HSTRING::from(xml))?;
-            let notification = ToastNotification::CreateToastNotification(&document)?;
-            if !tag.is_empty() {
-                notification.SetTag(&HSTRING::from(tag))?;
-            }
-            let notifier = ToastNotificationManager::CreateToastNotifier()?;
-            notifier.Show(&notification)
-        })();
-        if let Err(e) = &result {
-            log::warn!("发送 Toast 失败: {}", e.message());
-        }
-        result.is_ok()
+        values.Insert(&HSTRING::from(KEY_TITLE), &HSTRING::from(title))?;
+        values.Insert(&HSTRING::from(KEY_TEXT), &HSTRING::from(text))?;
+        values.Insert(&HSTRING::from(KEY_PROGRESS), &HSTRING::from(progress))?;
+        values.Insert(&HSTRING::from(KEY_LABEL), &HSTRING::from(label))?;
+        data.SetSequenceNumber(SEQUENCE.fetch_add(1, Ordering::Relaxed))?;
+        Ok(data)
     }
 
     /// 按 XML 文本节点的转义规则替换五个预定义实体。
