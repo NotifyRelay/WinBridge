@@ -59,6 +59,8 @@ windows = { version = "0.58", features = [
     "Win32_System_LibraryLoader",
     # 钩子线程 id：GetCurrentThreadId
     "Win32_System_Threading",
+    # 蓝牙设备枚举：BluetoothFindFirstRadio / BluetoothFindFirstDevice
+    "Win32_Devices_Bluetooth",
 ] }
 # 系统声音采集：cpal 在 Windows 上对渲染设备打开输入流即自动置
 # AUDCLNT_STREAMFLAGS_LOOPBACK，等价于 WASAPI 回环采集。

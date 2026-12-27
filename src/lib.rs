@@ -7,6 +7,7 @@
 //! 键盘钩子（`keyboard`）与共享目标激活（`share`）。
 
 mod audio;
+mod bluetooth;
 mod keyboard;
 mod logging;
 mod media;

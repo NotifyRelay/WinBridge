@@ -244,6 +244,11 @@ impl WinBridge {
             channels,
         }
     }
+
+    /// 当前已连接的蓝牙设备名称列表。
+    pub fn connected_bluetooth_device_names(&self) -> Vec<String> {
+        crate::bluetooth::connected_device_names()
+    }
 }
 
 /// 采集流格式。

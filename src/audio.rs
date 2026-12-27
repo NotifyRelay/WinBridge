@@ -175,6 +175,9 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// 因缓冲写满或取锁失败而丢弃的样本数（供诊断）。
 static DROPPED_SAMPLES: AtomicU64 = AtomicU64::new(0);
 
+/// 采集回调累计送入环形缓冲的样本数。
+static PRODUCED_SAMPLES: AtomicU64 = AtomicU64::new(0);
+
 fn slot() -> &'static Mutex<Option<imp::Capture>> {
     CAPTURE.get_or_init(|| Mutex::new(None))
 }
@@ -194,6 +197,7 @@ pub fn start(sink: Box<dyn PcmSink>) -> i32 {
     // 实时回调：只做转换与入环，绝不阻塞或分配
     let ring_cb = Arc::clone(&ring);
     let capture = match imp::open(move |pcm: &[i16]| {
+        PRODUCED_SAMPLES.fetch_add(pcm.len() as u64, Ordering::Relaxed);
         match ring_cb.try_lock() {
             Ok(mut queue) => {
                 if queue.len() + pcm.len() <= RING_CAPACITY {
@@ -227,6 +231,7 @@ pub fn start(sink: Box<dyn PcmSink>) -> i32 {
         .spawn(move || {
             let mut staging: Vec<i16> = Vec::with_capacity(DELIVERY_CHUNK);
             let mut last_report = std::time::Instant::now();
+            let mut delivered_samples: u64 = 0;
             while RUNNING.load(Ordering::SeqCst) {
                 staging.clear();
                 if let Ok(mut queue) = ring_dl.lock() {
@@ -239,12 +244,24 @@ pub fn start(sink: Box<dyn PcmSink>) -> i32 {
                 }
                 // 样本按小端 16 位转字节后交给平台：跨语言边界按值传递，无法复用同一缓冲
                 let bytes: Vec<u8> = staging.iter().flat_map(|s| s.to_le_bytes()).collect();
+                delivered_samples += (bytes.len() / 2) as u64;
                 sink.on_pcm(bytes);
 
                 // 周期性上报丢弃量，便于判断缓冲是否长期不足
                 let dropped = DROPPED_SAMPLES.swap(0, Ordering::Relaxed);
                 if dropped > 0 && last_report.elapsed() >= Duration::from_secs(5) {
                     log::warn!("音频采集丢弃 {dropped} 个样本（交付线程落后）");
+                    last_report = std::time::Instant::now();
+                }
+                if last_report.elapsed() >= Duration::from_secs(2) {
+                    let ring_len = ring_dl.lock().map(|queue| queue.len()).unwrap_or(0);
+                    log::info!(
+                        "音频采集统计: produced={} delivered={} dropped={} ring={}",
+                        PRODUCED_SAMPLES.load(Ordering::Relaxed),
+                        delivered_samples,
+                        DROPPED_SAMPLES.load(Ordering::Relaxed),
+                        ring_len
+                    );
                     last_report = std::time::Instant::now();
                 }
             }
