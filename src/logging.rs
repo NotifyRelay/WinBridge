@@ -20,18 +20,39 @@ static INIT: Once = Once::new();
 
 struct Bridge;
 
+/// 把一条日志格式化为平台回调消息；返回 `None` 表示不转发。
+///
+/// 消息统一为 `module=<target> <原始消息>`，平台侧据此按模块检索。
+/// 跳过空消息与 vendor shairplay 的逐请求重复调试行：
+/// 只保留带 `connection_id=` 的 `RTSP request` 与 `RTSP response`。
+fn format_record(record: &log::Record) -> Option<String> {
+    let target = record.target();
+    let msg = record.args().to_string();
+    let trimmed = msg.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if target.contains("shairplay") && trimmed.starts_with("RTSP request") && !trimmed.contains("connection_id=") {
+        return None;
+    }
+    Some(format!("module={} {}", target, msg))
+}
+
 impl log::Log for Bridge {
     fn enabled(&self, _metadata: &log::Metadata) -> bool {
         true
     }
 
     fn log(&self, record: &log::Record) {
+        let Some(message) = format_record(record) else {
+            return;
+        };
         let val = LOG_CB.load(Ordering::Relaxed);
         if val == 0 {
             return;
         }
         let cb: LogCb = unsafe { std::mem::transmute(val) };
-        if let Ok(msg) = std::ffi::CString::new(record.args().to_string()) {
+        if let Ok(msg) = std::ffi::CString::new(message) {
             cb(record.level() as i32, msg.as_ptr());
         }
     }

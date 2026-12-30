@@ -28,7 +28,7 @@ fn main() {
         .collect();
     let exe = app_exe();
     log(&format!(
-        "入口启动: 共享路径={} 主程序={}",
+        "INFO event=share_entry_start shared_paths={} exe={}",
         paths.len(),
         exe.to_string_lossy()
     ));
@@ -40,8 +40,8 @@ fn main() {
         args.push(path.clone());
     }
     match std::process::Command::new(&exe).args(&args).spawn() {
-        Ok(child) => log(&format!("已拉起主程序 pid={}", child.id())),
-        Err(e) => log(&format!("拉起主程序失败: {e}")),
+        Ok(child) => log(&format!("INFO event=main_spawned pid={}", child.id())),
+        Err(e) => log(&format!("ERROR event=main_spawn_failed error={e}")),
     }
 }
 
@@ -65,23 +65,60 @@ fn app_exe() -> PathBuf {
 /// 追加一行诊断日志到 `~/.notifyrelay/logs/share-entry.log`。
 ///
 /// 本进程不初始化日志框架：它只活到拉起主程序为止，失败原因必须落在文件里，
-/// 因为 MSIX 启动的进程没有控制台。
+/// 因为 MSIX 启动的进程没有控制台。行格式为 `ISO-8601 INFO/ERROR event=... k=v`，
+/// 文件超过 1 MiB 时滚动为 `share-entry.log.1`，只保留一份旧分片。
 fn log(message: &str) {
     let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else { return };
     let dir = home.join(".notifyrelay").join("logs");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let path = dir.join("share-entry.log");
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() >= MAX_LOG_BYTES {
+            let _ = std::fs::rename(&path, dir.join("share-entry.log.1"));
+        }
+    }
+    let stamp = format_utc_now();
     use std::io::Write as _;
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join("share-entry.log"))
+        .open(&path)
     {
         let _ = writeln!(file, "{stamp} {message}");
     }
+}
+
+/// 单个日志分片上限。
+const MAX_LOG_BYTES: u64 = 1024 * 1024;
+
+/// 以 `YYYY-MM-DDTHH:MM:SS.SSSZ` 输出当前 UTC 时间。
+fn format_utc_now() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = now.as_secs() as i64;
+    let millis = now.subsec_millis();
+    let days = secs.div_euclid(86_400);
+    let secs_of_day = secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+    let second = secs_of_day % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+/// 把 1970-01-01 起的天数转为公历日期（Howard Hinnant 算法）。
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
 }
