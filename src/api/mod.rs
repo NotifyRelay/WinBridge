@@ -59,7 +59,9 @@ pub enum WinBridgeError {
 
 impl WinBridgeError {
     fn native(detail: impl Into<String>) -> Self {
-        Self::Native { detail: detail.into() }
+        Self::Native {
+            detail: detail.into(),
+        }
     }
 }
 
@@ -154,7 +156,10 @@ impl WinBridge {
     ///
     /// `sink` 在独立交付线程被调用，参数为 16 位小端交错 PCM。
     /// 已在运行时返回成功（幂等），打开设备失败时返回错误。
-    pub fn start_audio_capture(&self, sink: Box<dyn crate::audio::PcmSink>) -> Result<(), WinBridgeError> {
+    pub fn start_audio_capture(
+        &self,
+        sink: Box<dyn crate::audio::PcmSink>,
+    ) -> Result<(), WinBridgeError> {
         if crate::audio::start(sink) != 0 {
             return Err(WinBridgeError::native("打开系统声音采集失败"));
         }
@@ -175,10 +180,12 @@ impl WinBridge {
 
     /// 读取当前电源状态；读取失败时返回错误。
     pub fn power_status(&self) -> Result<PowerStatus, WinBridgeError> {
-        crate::power::read().map(|status| PowerStatus {
-            percent: status.percent,
-            charging: status.charging,
-        }).ok_or_else(|| WinBridgeError::native("读取电源状态失败"))
+        crate::power::read()
+            .map(|status| PowerStatus {
+                percent: status.percent,
+                charging: status.charging,
+            })
+            .ok_or_else(|| WinBridgeError::native("读取电源状态失败"))
     }
 
     /// 启动电源状态监听；已在运行时返回成功（幂等）。

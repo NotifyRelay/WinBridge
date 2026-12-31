@@ -19,13 +19,8 @@ pub fn is_locked() -> bool {
     };
 
     // SAFETY: 打开输入桌面只需权限检查，不读写任何外部缓冲区。
-    let desktop = unsafe {
-        OpenInputDesktop(
-            DESKTOP_CONTROL_FLAGS(0),
-            BOOL(0),
-            DESKTOP_SWITCHDESKTOP,
-        )
-    };
+    let desktop =
+        unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), BOOL(0), DESKTOP_SWITCHDESKTOP) };
     match desktop {
         // 打开失败即已切换到锁屏桌面。
         Err(_) => true,

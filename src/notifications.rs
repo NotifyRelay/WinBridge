@@ -121,8 +121,14 @@ mod imp {
                 Ok(v) => v,
                 Err(_) => continue,
             };
-            let aumid = app_info.AppUserModelId().map(|s| s.to_string()).unwrap_or_default();
-            let pfn = app_info.PackageFamilyName().map(|s| s.to_string()).unwrap_or_default();
+            let aumid = app_info
+                .AppUserModelId()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let pfn = app_info
+                .PackageFamilyName()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
             log::debug!("通知 AppInfo: aumid=[{aumid}] pfn=[{pfn}]");
             let app_package = if !aumid.is_empty() {
                 aumid
@@ -164,7 +170,10 @@ mod imp {
                                         let n = elements.Size().unwrap_or(0);
                                         for j in 0..n {
                                             let Ok(el) = elements.GetAt(j) else { continue };
-                                            let t = el.Text().map(|s| s.to_string()).unwrap_or_default();
+                                            let t = el
+                                                .Text()
+                                                .map(|s| s.to_string())
+                                                .unwrap_or_default();
                                             if t.trim().is_empty() {
                                                 continue;
                                             }

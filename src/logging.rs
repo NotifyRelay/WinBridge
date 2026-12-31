@@ -24,15 +24,24 @@ struct Bridge;
 ///
 /// 消息统一为 `module=<target> <原始消息>`，平台侧据此按模块检索。
 /// 跳过空消息与 vendor shairplay 的逐请求重复调试行：
-/// 只保留带 `connection_id=` 的 `RTSP request` 与 `RTSP response`。
+/// 只保留带 `connection_id=` 的 `RTSP request` 与 `RTSP response`；
+/// 同时过滤 `quinn` / `quinn_proto` 的 DEBUG。
 fn format_record(record: &log::Record) -> Option<String> {
     let target = record.target();
+    if (target.starts_with("quinn") || target.starts_with("quinn_proto"))
+        && record.level() == log::Level::Debug
+    {
+        return None;
+    }
     let msg = record.args().to_string();
     let trimmed = msg.trim();
     if trimmed.is_empty() {
         return None;
     }
-    if target.contains("shairplay") && trimmed.starts_with("RTSP request") && !trimmed.contains("connection_id=") {
+    if target.contains("shairplay")
+        && trimmed.starts_with("RTSP request")
+        && !trimmed.contains("connection_id=")
+    {
         return None;
     }
     Some(format!("module={} {}", target, msg))

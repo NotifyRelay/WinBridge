@@ -63,7 +63,10 @@ impl EventQueue {
             if let Some(event) = queue.pop_front() {
                 return Some(event);
             }
-            let (guard, timeout) = self.signal.wait_timeout(queue, Duration::from_millis(200)).ok()?;
+            let (guard, timeout) = self
+                .signal
+                .wait_timeout(queue, Duration::from_millis(200))
+                .ok()?;
             queue = guard;
             if timeout.timed_out() {
                 // 超时只用于检查停止标志。

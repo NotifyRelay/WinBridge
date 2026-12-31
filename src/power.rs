@@ -163,8 +163,9 @@ pub fn start(sink: Box<dyn crate::api::PowerStatusSink>) -> Result<(), String> {
                 for registered in &handles {
                     // SAFETY: handle 来自本函数的成功注册。
                     unsafe {
-                        let _ =
-                            windows::Win32::System::Power::PowerSettingUnregisterNotification(*registered);
+                        let _ = windows::Win32::System::Power::PowerSettingUnregisterNotification(
+                            *registered,
+                        );
                     };
                 }
                 RUNNING.leave();
@@ -173,12 +174,11 @@ pub fn start(sink: Box<dyn crate::api::PowerStatusSink>) -> Result<(), String> {
             handles.push(windows::Win32::System::Power::HPOWERNOTIFY(handle as isize));
         }
 
-        let watcher =
-            Watcher {
-                parameters,
-                handles,
-                sink: Arc::from(sink),
-            };
+        let watcher = Watcher {
+            parameters,
+            handles,
+            sink: Arc::from(sink),
+        };
         if !WATCHER.set(watcher) {
             RUNNING.leave();
             return Err("电源状态全局槽加锁失败".to_string());

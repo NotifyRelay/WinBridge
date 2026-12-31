@@ -192,7 +192,8 @@ pub fn start(sink: Box<dyn PcmSink>) -> i32 {
         return 0;
     }
 
-    let ring: Arc<Mutex<VecDeque<i16>>> = Arc::new(Mutex::new(VecDeque::with_capacity(RING_CAPACITY)));
+    let ring: Arc<Mutex<VecDeque<i16>>> =
+        Arc::new(Mutex::new(VecDeque::with_capacity(RING_CAPACITY)));
 
     // 实时回调：只做转换与入环，绝不阻塞或分配
     let ring_cb = Arc::clone(&ring);

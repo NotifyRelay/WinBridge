@@ -8,14 +8,14 @@
 
 #[cfg(target_os = "windows")]
 mod imp {
+    use windows::core::{Interface, HSTRING};
     use windows::ApplicationModel::Activation::{ActivationKind, ShareTargetActivatedEventArgs};
     use windows::ApplicationModel::AppInstance;
-    use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
     use windows::ApplicationModel::DataTransfer::{DataPackageView, StandardDataFormats};
     use windows::Foundation::Collections::IVectorView;
     use windows::Storage::StorageFile;
     use windows::Storage::Streams::DataReader;
-    use windows::core::{HSTRING, Interface};
+    use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
     /// 文本与位图的落盘目录名（位于系统临时目录下）。
     const TEMP_DIR: &str = "notifyrelay-share";
@@ -75,34 +75,29 @@ mod imp {
     }
 
     /// 取 StorageItems 中各项的本地路径。
-    fn collect_files(
-        view: &DataPackageView,
-        out: &mut Vec<String>,
-    ) {
+    fn collect_files(view: &DataPackageView, out: &mut Vec<String>) {
         if !has_format(view, StandardDataFormats::StorageItems()) {
             return;
         }
-        let Ok(op) = view.GetStorageItemsAsync() else { return };
+        let Ok(op) = view.GetStorageItemsAsync() else {
+            return;
+        };
         let Ok(items) = op.get() else { return };
         push_files(&items, out);
     }
 
-    fn push_files(
-        items: &IVectorView<windows::Storage::IStorageItem>,
-        out: &mut Vec<String>,
-    ) {
+    fn push_files(items: &IVectorView<windows::Storage::IStorageItem>, out: &mut Vec<String>) {
         for item in items {
-            let Ok(file) = item.cast::<StorageFile>() else { continue };
+            let Ok(file) = item.cast::<StorageFile>() else {
+                continue;
+            };
             let Ok(path) = file.Path() else { continue };
             out.push(path.to_string_lossy());
         }
     }
 
     /// 把共享文本写成临时 `.txt`。
-    fn write_text(
-        view: &DataPackageView,
-        out: &mut Vec<String>,
-    ) {
+    fn write_text(view: &DataPackageView, out: &mut Vec<String>) {
         if !has_format(view, StandardDataFormats::Text()) {
             return;
         }
@@ -114,14 +109,13 @@ mod imp {
     }
 
     /// 把共享链接写成临时 `.url`。
-    fn write_link(
-        view: &DataPackageView,
-        out: &mut Vec<String>,
-    ) {
+    fn write_link(view: &DataPackageView, out: &mut Vec<String>) {
         if !has_format(view, StandardDataFormats::WebLink()) {
             return;
         }
-        let Ok(op) = view.GetWebLinkAsync() else { return };
+        let Ok(op) = view.GetWebLinkAsync() else {
+            return;
+        };
         let Ok(uri) = op.get() else { return };
         let Ok(text) = uri.AbsoluteUri() else { return };
         if let Some(path) = write_bytes(text.to_string_lossy().as_bytes(), "url", out.len()) {
@@ -130,16 +124,17 @@ mod imp {
     }
 
     /// 把共享位图写成临时 `.png`。
-    fn write_bitmap(
-        view: &DataPackageView,
-        out: &mut Vec<String>,
-    ) {
+    fn write_bitmap(view: &DataPackageView, out: &mut Vec<String>) {
         if !has_format(view, StandardDataFormats::Bitmap()) {
             return;
         }
-        let Ok(op) = view.GetBitmapAsync() else { return };
+        let Ok(op) = view.GetBitmapAsync() else {
+            return;
+        };
         let Ok(reference) = op.get() else { return };
-        let Ok(op) = reference.OpenReadAsync() else { return };
+        let Ok(op) = reference.OpenReadAsync() else {
+            return;
+        };
         let Ok(stream) = op.get() else { return };
         let Ok(size) = stream.Size() else { return };
         // 位图有大小上限：共享面板可能给出远超通道能力的图像
@@ -147,8 +142,12 @@ mod imp {
             log::warn!("共享位图大小不可用: {}", size);
             return;
         }
-        let Ok(reader) = DataReader::CreateDataReader(&stream) else { return };
-        let Ok(op) = reader.LoadAsync(size as u32) else { return };
+        let Ok(reader) = DataReader::CreateDataReader(&stream) else {
+            return;
+        };
+        let Ok(op) = reader.LoadAsync(size as u32) else {
+            return;
+        };
         if op.get().is_err() {
             return;
         }
@@ -162,11 +161,7 @@ mod imp {
     }
 
     /// 在临时目录落一个文件；失败时返回 None。
-    fn write_bytes(
-        bytes: &[u8],
-        ext: &str,
-        index: usize,
-    ) -> Option<String> {
+    fn write_bytes(bytes: &[u8], ext: &str, index: usize) -> Option<String> {
         let dir = std::env::temp_dir().join(TEMP_DIR);
         std::fs::create_dir_all(&dir).ok()?;
         let stamp = std::time::SystemTime::now()

@@ -28,9 +28,8 @@ fn send_via_session(action: crate::api::MediaKey) -> bool {
     use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
 
     // 会话管理器是进程级单例：请求一次并缓存，避免每次控制都付出请求代价。
-    static MANAGER: std::sync::OnceLock<
-        Option<GlobalSystemMediaTransportControlsSessionManager>,
-    > = std::sync::OnceLock::new();
+    static MANAGER: std::sync::OnceLock<Option<GlobalSystemMediaTransportControlsSessionManager>> =
+        std::sync::OnceLock::new();
     let manager = MANAGER
         .get_or_init(|| {
             GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
@@ -50,14 +49,19 @@ fn send_via_session(action: crate::api::MediaKey) -> bool {
     let outcome = match action {
         crate::api::MediaKey::PlayPause => {
             // 播放与暂停各试一次：会话不处于播放态时 TryPlayAsync 才有意义。
-            let played = session.TryPlayAsync().and_then(|op| op.get()).unwrap_or(false);
+            let played = session
+                .TryPlayAsync()
+                .and_then(|op| op.get())
+                .unwrap_or(false);
             if played {
                 Some(true)
             } else {
                 session.TryPauseAsync().and_then(|op| op.get()).ok()
             }
         }
-        crate::api::MediaKey::Previous => session.TrySkipPreviousAsync().and_then(|op| op.get()).ok(),
+        crate::api::MediaKey::Previous => {
+            session.TrySkipPreviousAsync().and_then(|op| op.get()).ok()
+        }
         crate::api::MediaKey::Next => session.TrySkipNextAsync().and_then(|op| op.get()).ok(),
     };
 

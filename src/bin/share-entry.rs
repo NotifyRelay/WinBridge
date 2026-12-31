@@ -49,7 +49,9 @@ fn main() {
 ///
 /// 本程序随原生库放在应用镜像的 `app/resources`，主程序在镜像根目录。
 fn app_exe() -> PathBuf {
-    let start = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from));
+    let start = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from));
     let mut dir = start;
     for _ in 0..3 {
         let Some(current) = dir else { break };
@@ -68,7 +70,9 @@ fn app_exe() -> PathBuf {
 /// 因为 MSIX 启动的进程没有控制台。行格式为 `ISO-8601 INFO/ERROR event=... k=v`，
 /// 文件超过 1 MiB 时滚动为 `share-entry.log.1`，只保留一份旧分片。
 fn log(message: &str) {
-    let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else { return };
+    let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else {
+        return;
+    };
     let dir = home.join(".notifyrelay").join("logs");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
